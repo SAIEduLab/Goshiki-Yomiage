@@ -1,13 +1,13 @@
 # AGENTS.md — 五色百人一首 詠み人 プロジェクト開発・品質規約
 
-本リポジトリは、Windows向け **完全アプリ内完結・事前合成VOICEVOX音声コンパイル埋め込み単体ポータブル `.exe`** アプリ「五色百人一首 詠み人」（Tauri v2 + Rust + React + TypeScript + Vite）の実装規約を定める。
+本リポジトリは、Windows向け **完全アプリ内完結・事前合成VOICEVOX音声コンパイル埋め込み単体ポータブル `.exe`** アプリ「五色百人一首 詠み人」（Tauri v2 以上 + Rust + React + TypeScript + Vite）の実装規約を定める。
 全エージェント（および人間開発者）は、LLM生成コードに特有の崩れ（型緩和・契約ズレ・記憶頼みのデータ誤り・モック残存・外部CDNや実行時外部プロセス依存の混入）を防ぐため、本規約を厳守すること。
 
 ---
 
 ## 1. 実行環境・コマンド規約（Windows）
 
-- シェルは **Windows PowerShell 5.1** を前提とする。`&&` / `||` は使わず、`;` と `if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }` を使用する。
+- シェルは **PowerShell 5.1 以上**（Windows PowerShell 5.1 および PowerShell 7 以降互換）を前提とする。`&&` / `||` は使わず、`;` と `if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }` を使用する。
 - PowerShell の ExecutionPolicy で `npm.ps1` / `npx.ps1` がブロックされるため、必ず **`npm.cmd`** / **`npx.cmd`** を使用する。
 - 標準検証コマンド（リポジトリルートにて実行）：
   - フロントエンド型検査: `npx.cmd tsc --noEmit; npx.cmd tsc -p tsconfig.node.json --noEmit`
@@ -47,7 +47,7 @@
    - すべての公開ドメイン構造体・列挙体は `#[serde(rename_all = "camelCase")]` を付与する。
    - `AudioClipTarget` は `#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]` とする。
    - `AppError` は `#[serde(tag = "code", rename_all = "camelCase")]` による判別共用体とし、文字列エラーを返さない。
-   - Tauri v2 の `#[tauri::command]` の引数名（Rust 側 `snake_case`）は JS 側 `invoke()` では自動的に **`camelCase`** へ変換される。引数名を変更してはならない。
+   - Tauri v2 以降の `#[tauri::command]` の引数名（Rust 側 `snake_case`）は JS 側 `invoke()` では自動的に **`camelCase`** へ変換される。引数名を変更してはならない。
 6. **空札（お手つき）と境界条件の厳格扱い**:
    - 本札と空札は必ず `CardRole::Target` / `CardRole::Karafuda` で厳格に区別する（`bool` フラグや暗黙の ID 判定は禁止）。
    - `KarafudaSettings.activate_below_remaining`（`None` または `2..=100`）で「指定枚数を切ってから空札混入開始」を厳密に制御し、終盤の最終 1 枚は必ず `CardRole::Target` に固定する。

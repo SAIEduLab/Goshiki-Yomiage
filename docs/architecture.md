@@ -2,7 +2,7 @@
 
 ## 1. システム概要と基本方針
 
-本アプリは、Windows 10 / 11 環境において **VOICEVOX 実行環境・Windows 標準音声・追加ダウンロード・インストーラ・外部ネットワークのすべてが不要で、単体 `.exe` だけで高品位な短歌読み上げまで完結するポータブルアプリ**（Tauri v2 + Rust + React + TypeScript + Vite）として設計する。
+本アプリは、Windows 10 以上（Windows 10 / 11 等）環境において **VOICEVOX 実行環境・Windows 標準音声・追加ダウンロード・インストーラ・外部ネットワークのすべてが不要で、単体 `.exe` だけで高品位な短歌読み上げまで完結するポータブルアプリ**（Tauri v2 以上 + Rust + React + TypeScript + Vite）として設計する。
 
 - **完全アプリ内完結（ゼロ実行時外部依存）**:
   - 開発ビルド時にローカル VOICEVOX から 2 話者（四国めたん ノーマル・ずんだもん ノーマル）×全 100 首＋序歌（2 × 202＝**404 音声クリップ**）を短歌韻律チューニング済み（`speedScale = 0.70` ベース）で事前合成・エンコードし、`src-tauri/src/audio_assets.rs` の `include_bytes!` でバイナリ内へ完全コンパイル埋め込みする。
@@ -185,9 +185,9 @@ stateDiagram-v2
 
 ### 5.3 Cargo 依存関係（最小・完全オフライン・`unsafe` ゼロ）
 
-- `tauri = "2.13"`
-- `serde = "1.0"` (`derive`)
-- `serde_json = "1.0"`
-- `thiserror = "2.0"`
-- `rand = "0.10"`（`rand::rng()` + `SliceRandom`、`domain::shuffle_slice` 提供済）
+- `tauri = ">=2.13"`
+- `serde = ">=1.0"` (`derive`)
+- `serde_json = ">=1.0"`
+- `thiserror = ">=2.0"`
+- `rand = ">=0.10"`（`rand::rng()` + `SliceRandom`、`domain::shuffle_slice` 提供済）
 - ※ `reqwest`, `rodio`, `windows`, `tokio` は一切依存しない。

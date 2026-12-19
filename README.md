@@ -1,6 +1,6 @@
 # 五色百人一首 詠み人
 
-Windows 10 / 11 向けの完全オフライン「五色百人一首」読み上げデスクトップアプリです。  
+Windows 10 以上（Windows 10 / 11 等）向けの完全オフライン「五色百人一首」読み上げデスクトップアプリです。  
 全 100 首＋序歌（難波津の歌）の短歌データと、事前合成済み VOICEVOX 短歌音声（**四国めたん／ずんだもん 2 話者×202＝計 404 クリップ**・OGG Opus・ゆったり聞き取りやすい標準話速 `speedScale=0.70` ベース）およびフロントエンド UI をすべて単一の実行ファイルへ埋め込んでおり、**インストーラ・追加ダウンロード・VOICEVOX 起動・インターネット接続は一切不要**で、`.exe` をそのままダブルクリックするだけで動作します。
 
 ---
@@ -11,7 +11,7 @@ Windows 10 / 11 向けの完全オフライン「五色百人一首」読み上�
   `release\五色百人一首_詠み人.exe`（約 11.9 MB）
   （※内部ビルド元バイナリ: `src-tauri\target\release\goshiki-hyakunin-isshu.exe`）
 - **起動方法**:
-  `release\五色百人一首_詠み人.exe` を任意のフォルダへコピーしてダブルクリックするだけで単独起動します（Windows 10 / 11 標準搭載の Edge WebView2 ランタイムのみで動作、外部 DLL や設定ファイル不要）。
+  `release\五色百人一首_詠み人.exe` を任意のフォルダへコピーしてダブルクリックするだけで単独起動します（Windows 10 以上（Windows 10 / 11 等）標準搭載の Edge WebView2 ランタイムのみで動作、外部 DLL や設定ファイル不要）。
 
 ---
 
@@ -51,7 +51,7 @@ Windows 10 / 11 向けの完全オフライン「五色百人一首」読み上�
 
 ## 音声の再チューニング（`scripts/bake-audio.py`）
 
-内蔵音声の話者変更・話速・句間ポーズ・抑揚・特定の歌だけの部分再合成は、`scripts/bake-audio.py`（要 Python 3 / FFmpeg / ローカル VOICEVOX Engine）で再現可能に再ベイクできます。
+内蔵音声の話者変更・話速・句間ポーズ・抑揚・特定の歌だけの部分再合成は、`scripts/bake-audio.py`（要 Python 3 以上 / FFmpeg / ローカル VOICEVOX Engine）で再現可能に再ベイクできます。
 
 ```powershell
 # VOICEVOX run.exe を自動起動→2話者×202＝全404クリップ再ベイク→自動停止まで一括実行
@@ -75,9 +75,9 @@ python scripts/bake-audio.py --verify-only
 
 ---
 
-## 開発・テスト・ポータブルビルドコマンド（Windows PowerShell 5.1）
+## 開発・テスト・ポータブルビルドコマンド（PowerShell 5.1 以上・5.1 / 7+ 互換）
 
-> PowerShell 5.1 ではコマンド連結に `;` を使用し、ExecutionPolicy 回避のため `npm.cmd` / `npx.cmd` を使用してください。
+> PowerShell 5.1 以上で共通動作させるため、コマンド連結に `;` を使用し、ExecutionPolicy 回避のため `npm.cmd` / `npx.cmd` を使用してください。
 
 ```powershell
 # 依存関係インストール
