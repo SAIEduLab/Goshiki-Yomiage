@@ -402,7 +402,7 @@ pub struct KarafudaSettings {
     pub preset: KarafudaPreset,
     /// 各ドローでのお手つき札出現確率（0..=80、デフォルト 0）
     pub probability_percent: u8,
-    /// 1試合のお手つき札上限枚数（None はプール上限まで、0..=100）
+    /// 1試合のお手つき札上限枚数（None は無制限［プール使い切り時は自動再セット］、0..=100）
     pub max_count: Option<u8>,
     /// 既に詠んだ本札もお手つき候補に含めるか（デフォルト false）
     pub include_already_read: bool,

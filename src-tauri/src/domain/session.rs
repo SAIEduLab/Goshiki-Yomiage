@@ -77,7 +77,11 @@ pub struct SessionEngine {
     target_index: usize,
     target_pool_snapshot: Vec<Poem>,
     dynamic_kimariji_map: HashMap<u8, String>,
+    /// 試合開始時の未選択色（または許可指定色）お手つきマスタープール（使い切り再セット用）
+    unselected_karafuda_master: Vec<Poem>,
+    /// 現在周回の未選択色（または許可指定色）お手つき候補プール
     unselected_karafuda_pool: Vec<Poem>,
+    /// 現在周回で再利用済みの既読本札 ID 集合（使い切り時に自動リセット）
     recycled_target_ids_used: HashSet<u8>,
     last_drawn_poem_id: Option<u8>,
     drawn_sequence: u32,
@@ -113,6 +117,7 @@ impl SessionEngine {
             target_index: 0,
             target_pool_snapshot: Vec::new(),
             dynamic_kimariji_map: HashMap::new(),
+            unselected_karafuda_master: Vec::new(),
             unselected_karafuda_pool: Vec::new(),
             recycled_target_ids_used: HashSet::new(),
             last_drawn_poem_id: None,
@@ -207,10 +212,15 @@ impl SessionEngine {
         );
 
         self.settings = settings;
+        if self.phase != SessionPhase::Idle {
+            self.refill_unselected_karafuda_pool_if_empty();
+            self.refresh_already_read_pool_if_exhausted();
+        }
         self.karafuda_pool_empty = if self.phase == SessionPhase::Idle {
             is_idle_karafuda_pool_empty(&self.settings.selected_colors, &self.settings.karafuda)
         } else {
-            self.unselected_karafuda_pool.is_empty() && !self.settings.karafuda.include_already_read
+            self.unselected_karafuda_master.is_empty()
+                && !self.settings.karafuda.include_already_read
         };
         Ok(self.snapshot())
     }
@@ -250,6 +260,8 @@ impl SessionEngine {
         self.target_queue = built.target_cards;
         self.target_index = 0;
         self.dynamic_kimariji_map = built.dynamic_kimariji_map;
+        self.unselected_karafuda_master
+            .clone_from(&built.unselected_karafuda_pool);
         self.unselected_karafuda_pool = built.unselected_karafuda_pool;
         self.recycled_target_ids_used.clear();
         self.last_drawn_poem_id = None;
@@ -363,6 +375,7 @@ impl SessionEngine {
         self.target_index = 0;
         self.target_pool_snapshot.clear();
         self.dynamic_kimariji_map.clear();
+        self.unselected_karafuda_master.clear();
         self.unselected_karafuda_pool.clear();
         self.recycled_target_ids_used.clear();
         self.last_drawn_poem_id = None;
@@ -376,6 +389,42 @@ impl SessionEngine {
             is_idle_karafuda_pool_empty(&self.settings.selected_colors, &self.settings.karafuda);
         self.notice = None;
         self.snapshot()
+    }
+
+    fn refill_unselected_karafuda_pool_if_empty(&mut self) {
+        if self.unselected_karafuda_pool.is_empty() && !self.unselected_karafuda_master.is_empty() {
+            self.unselected_karafuda_pool
+                .clone_from(&self.unselected_karafuda_master);
+        }
+    }
+
+    fn has_non_consecutive_already_read_target(&self) -> bool {
+        self.history.iter().any(|card| {
+            card.role == CardRole::Target && self.last_drawn_poem_id != Some(card.poem.id)
+        })
+    }
+
+    fn refresh_already_read_pool_if_exhausted(&mut self) {
+        if !self.settings.karafuda.include_already_read || self.recycled_target_ids_used.is_empty()
+        {
+            return;
+        }
+        let has_unused_candidate = self.history.iter().any(|card| {
+            card.role == CardRole::Target
+                && !self.recycled_target_ids_used.contains(&card.poem.id)
+                && self.last_drawn_poem_id != Some(card.poem.id)
+        });
+        if !has_unused_candidate && self.has_non_consecutive_already_read_target() {
+            self.recycled_target_ids_used.clear();
+        }
+    }
+
+    fn eligible_unselected_indices(&self) -> Vec<usize> {
+        self.unselected_karafuda_pool
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, poem)| (self.last_drawn_poem_id != Some(poem.id)).then_some(idx))
+            .collect()
     }
 
     fn eligible_already_read_indices(&self) -> Vec<usize> {
@@ -399,7 +448,11 @@ impl SessionEngine {
     }
 
     fn current_karafuda_candidate_count(&self) -> u32 {
-        let unselected = self.unselected_karafuda_pool.len();
+        let unselected = self
+            .unselected_karafuda_pool
+            .iter()
+            .filter(|poem| self.last_drawn_poem_id != Some(poem.id))
+            .count();
         let already_read = if self.settings.karafuda.include_already_read {
             self.history
                 .iter()
@@ -425,6 +478,10 @@ impl SessionEngine {
             return;
         }
 
+        // 未選択色プール・既読本札プールが使い切られていれば自動再セットし、完全独立確率抽選を維持する
+        self.refill_unselected_karafuda_pool_if_empty();
+        self.refresh_already_read_pool_if_exhausted();
+
         let prob = effective_karafuda_probability_percent(&self.settings.karafuda);
         let threshold_allows =
             self.settings
@@ -440,9 +497,11 @@ impl SessionEngine {
             .max_count
             .is_none_or(|limit| self.drawn_karafuda_cards < u32::from(limit));
 
-        let unselected_len = self.unselected_karafuda_pool.len();
+        let unselected_indices = self.eligible_unselected_indices();
         let already_read_indices = self.eligible_already_read_indices();
-        let total_candidates = unselected_len.saturating_add(already_read_indices.len());
+        let total_candidates = unselected_indices
+            .len()
+            .saturating_add(already_read_indices.len());
 
         let should_draw_karafuda = prob > 0
             && threshold_allows
@@ -455,8 +514,8 @@ impl SessionEngine {
                 .pick_index(total_candidates)
                 .checked_rem(total_candidates)
                 .unwrap_or(0);
-            if chosen < unselected_len {
-                let poem = self.unselected_karafuda_pool.swap_remove(chosen);
+            if let Some(&pool_idx) = unselected_indices.get(chosen) {
+                let poem = self.unselected_karafuda_pool.swap_remove(pool_idx);
                 self.commit_drawn_card(
                     poem,
                     CardRole::Karafuda,
@@ -464,7 +523,7 @@ impl SessionEngine {
                 );
                 return;
             }
-            let recycled_offset = chosen.saturating_sub(unselected_len);
+            let recycled_offset = chosen.saturating_sub(unselected_indices.len());
             if let Some(&history_idx) = already_read_indices.get(recycled_offset)
                 && let Some(history_card) = self.history.get(history_idx)
             {
@@ -514,6 +573,8 @@ impl SessionEngine {
             dynamic_kimariji,
         });
         self.phase = SessionPhase::Playing;
+        self.refill_unselected_karafuda_pool_if_empty();
+        self.refresh_already_read_pool_if_exhausted();
     }
 }
 
@@ -1051,7 +1112,8 @@ mod tests {
     }
 
     #[test]
-    fn deterministic_include_already_read_all_five_colors_prevents_consecutive_and_duplicates() {
+    fn deterministic_include_already_read_all_five_colors_prevents_consecutive_and_refills_on_exhaustion()
+     {
         let all = crate::data::all_poems();
         let joka = crate::data::joka();
         let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
@@ -1072,8 +1134,11 @@ mod tests {
             speech: SpeechSettings::default(),
         };
 
-        // 常に roll=0 を返すので、候補が1枚でもあれば必ず既読本札お手つきが出現する
-        let mut rng = ScriptedRng::always(0, 0);
+        // 1〜2枚目は候補0のためrollを消費せず本札(T1, T2)。
+        // 3〜6枚目はroll=0で連続4回空札を引き、T1->T2（1周目）に続き再セット後のT1->T2（2周目）を検証。
+        // 7枚目はroll=99で新出本札T3を引き、8枚目はroll=0（T3直後でも既読{T1,T2}が復活し確率が途切れない）。
+        // 以降はroll=99で残り本札を完読する。
+        let mut rng = ScriptedRng::from_rolls([0, 0, 0, 0, 99, 0], 99);
         let mut snap = engine
             .start_session_with_rng(&all, joka, settings, &mut rng)
             .unwrap();
@@ -1089,20 +1154,41 @@ mod tests {
         assert_eq!(snap.phase, SessionPhase::Finished);
         assert_eq!(snap.progress.drawn_target_cards, 100);
         assert_eq!(snap.progress.remaining_target_cards, 0);
+        assert_eq!(snap.progress.drawn_karafuda_cards, 5);
 
-        // 1枚目・2枚目は連続防止のため既読お手つきが出ず本札、3枚目に1枚目の歌が AlreadyRead として出現
+        // 1枚目・2枚目は連続防止のため既読お手つきが出ず本札
         assert_eq!(drawn_cards[0].role, CardRole::Target);
         assert_eq!(drawn_cards[1].role, CardRole::Target);
+        // 3〜4枚目：1周目の既読再利用（T1 -> T2）
         assert_eq!(drawn_cards[2].role, CardRole::Karafuda);
         assert_eq!(
             drawn_cards[2].karafuda_source,
             Some(KarafudaSource::AlreadyRead)
         );
         assert_eq!(drawn_cards[2].poem.id, drawn_cards[0].poem.id);
+        assert_eq!(drawn_cards[3].role, CardRole::Karafuda);
+        assert_eq!(
+            drawn_cards[3].karafuda_source,
+            Some(KarafudaSource::AlreadyRead)
+        );
+        assert_eq!(drawn_cards[3].poem.id, drawn_cards[1].poem.id);
+        // 5〜6枚目：使い切り自動リセット後の2周目再利用（T1 -> T2）
+        assert_eq!(drawn_cards[4].role, CardRole::Karafuda);
+        assert_eq!(drawn_cards[4].poem.id, drawn_cards[0].poem.id);
+        assert_eq!(drawn_cards[5].role, CardRole::Karafuda);
+        assert_eq!(drawn_cards[5].poem.id, drawn_cards[1].poem.id);
+        // 7枚目：新出本札T3、8枚目：直前のT3を除いた既読{T1, T2}が復活して即空札成立
+        assert_eq!(drawn_cards[6].role, CardRole::Target);
+        assert_eq!(drawn_cards[7].role, CardRole::Karafuda);
+        assert_eq!(
+            drawn_cards[7].karafuda_source,
+            Some(KarafudaSource::AlreadyRead)
+        );
+        assert_ne!(drawn_cards[7].poem.id, drawn_cards[6].poem.id);
 
-        // 全試合を通して：連続同一歌ゼロ、既読お手つきは必ず先にTargetとして登場済み、各歌の再利用は最大1回
+        // 全試合を通して：連続同一歌ゼロ、既読お手つきは必ず先にTargetとして登場済み、最終札はTarget
         let mut seen_targets = HashSet::new();
-        let mut seen_recycled = HashSet::new();
+        let mut recycled_counts: HashMap<u8, u32> = HashMap::new();
         let mut prev_id: Option<u8> = None;
         for card in &drawn_cards {
             assert_ne!(
@@ -1124,18 +1210,414 @@ mod tests {
                         "recycled poem #{} was not previously drawn as Target",
                         card.poem.id
                     );
-                    assert!(
-                        seen_recycled.insert(card.poem.id),
-                        "poem #{} was recycled more than once",
-                        card.poem.id
-                    );
+                    *recycled_counts.entry(card.poem.id).or_insert(0) += 1;
                 }
             }
             prev_id = Some(card.poem.id);
         }
         assert_eq!(seen_targets.len(), 100);
-        assert!(!seen_recycled.is_empty());
+        assert!(
+            recycled_counts.values().any(|&count| count >= 2),
+            "expected at least one already-read poem to be reused across multiple refill cycles"
+        );
         assert_eq!(drawn_cards.last().map(|c| c.role), Some(CardRole::Target));
+    }
+
+    #[test]
+    fn unselected_color_pool_refills_on_exhaustion_preserving_probability_and_no_consecutive() {
+        let all = crate::data::all_poems();
+        let joka = crate::data::joka();
+        let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
+
+        // 本札: 青20枚 / 空札指定: 緑20枚のみ / 既読本札OFF / 上限なし
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue],
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Custom,
+                probability_percent: 80,
+                max_count: None,
+                include_already_read: false,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: Some(vec![Color::Green]),
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        // 最初の45枚をすべて空札（緑20枚 x 2周 + 3周目の5枚）にし、以降20枚を青本札で完読
+        let mut rng = ScriptedRng::from_rolls(vec![0_u8; 45], 99);
+        let mut snap = engine
+            .start_session_with_rng(&all, joka, settings.clone(), &mut rng)
+            .unwrap();
+
+        let mut karafuda_ids = Vec::new();
+        let mut prev_id: Option<u8> = None;
+        let mut checked_refill_boundary = false;
+
+        while snap.phase == SessionPhase::Playing {
+            let card = snap.current_card.clone().unwrap();
+            assert_ne!(
+                prev_id,
+                Some(card.poem.id),
+                "consecutive duplicate poem #{} at seq #{}",
+                card.poem.id,
+                card.sequence_number
+            );
+            prev_id = Some(card.poem.id);
+
+            if card.role == CardRole::Karafuda {
+                assert_eq!(card.poem.color, Color::Green);
+                assert_eq!(card.karafuda_source, Some(KarafudaSource::UnselectedColor));
+                karafuda_ids.push(card.poem.id);
+
+                if karafuda_ids.len() == 19 {
+                    assert_eq!(snap.progress.karafuda_pool_size, 1);
+                } else if karafuda_ids.len() == 20 {
+                    // 20枚目で使い切り即再セット（直前の1枚を除く19枚が利用可能）
+                    assert_eq!(snap.progress.karafuda_pool_size, 19);
+                    assert!(!snap.karafuda_pool_empty);
+                    // 使い切り直後に設定変更（速度変更）しても空プール誤判定にならない
+                    let mut live = settings.clone();
+                    live.speech.playback_rate = 1.25;
+                    let updated = engine.update_settings(live).unwrap();
+                    assert!(!updated.karafuda_pool_empty);
+                    assert_eq!(updated.progress.karafuda_pool_size, 19);
+                    checked_refill_boundary = true;
+                }
+            } else {
+                assert_eq!(card.poem.color, Color::Blue);
+            }
+
+            snap = engine.next_card_with_rng(&mut rng).unwrap();
+        }
+
+        assert!(checked_refill_boundary);
+        assert_eq!(snap.phase, SessionPhase::Finished);
+        assert_eq!(snap.progress.drawn_target_cards, 20);
+        assert_eq!(snap.progress.drawn_karafuda_cards, 45);
+        assert_eq!(karafuda_ids.len(), 45);
+
+        // 1周目(0..20)と2周目(20..40)はいずれも緑20枚を重複なく1回ずつ消化
+        let round1: HashSet<u8> = karafuda_ids[0..20].iter().copied().collect();
+        let round2: HashSet<u8> = karafuda_ids[20..40].iter().copied().collect();
+        assert_eq!(round1.len(), 20);
+        assert_eq!(round2.len(), 20);
+        assert_eq!(round1, round2);
+        // 1周目最後の札と2周目最初の札は必ず異なる
+        assert_ne!(karafuda_ids[19], karafuda_ids[20]);
+    }
+
+    #[test]
+    fn max_count_above_single_pool_size_is_reached_via_refill() {
+        let all = crate::data::all_poems();
+        let joka = crate::data::joka();
+        let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
+
+        // 緑20枚のみ指定だが max_count=25 なので、再セットにより25枚ちょうどまで出る
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue],
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Custom,
+                probability_percent: 80,
+                max_count: Some(25),
+                include_already_read: false,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: Some(vec![Color::Green]),
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        let mut rng = ScriptedRng::always(0, 0);
+        let mut snap = engine
+            .start_session_with_rng(&all, joka, settings, &mut rng)
+            .unwrap();
+        let mut prev_id: Option<u8> = None;
+
+        while snap.phase == SessionPhase::Playing {
+            let card = snap.current_card.as_ref().unwrap();
+            assert_ne!(prev_id, Some(card.poem.id));
+            prev_id = Some(card.poem.id);
+            snap = engine.next_card_with_rng(&mut rng).unwrap();
+        }
+
+        assert_eq!(snap.phase, SessionPhase::Finished);
+        assert_eq!(snap.progress.drawn_target_cards, 20);
+        assert_eq!(snap.progress.drawn_karafuda_cards, 25);
+        assert_eq!(snap.history.last().map(|c| c.role), Some(CardRole::Target));
+    }
+
+    #[test]
+    fn unselected_and_already_read_pools_refill_independently_when_combined() {
+        let all = crate::data::all_poems();
+        let joka = crate::data::joka();
+        let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
+
+        // 本札: 青20枚 / 空札: 緑20枚 + 既読本札ON / 上限なし
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue],
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Custom,
+                probability_percent: 80,
+                max_count: None,
+                include_already_read: true,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: Some(vec![Color::Green]),
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        // 1〜2枚目: 青本札(roll=99) -> 3〜24枚目: 緑20枚を使い切り再セット後さらに2枚(roll=0, pick=0)
+        // この時点で緑の残りは18枚なので、インデックス18は常に既読本札の先頭要素を指す。
+        // -> 25〜28枚目: 既読青2枚を1周＋独立再セット後の2周目(roll=0, pick=18) -> 以降は本札完読
+        let mut rolls = vec![99_u8; 2];
+        rolls.extend(vec![0_u8; 26]);
+        let mut picks = vec![0_usize; 22];
+        picks.extend(vec![18_usize, 18, 18, 18]);
+        let mut rng = ScriptedRng {
+            rolls: rolls.into(),
+            picks: picks.into(),
+            default_roll: 99,
+            default_pick: 0,
+        };
+
+        let mut snap = engine
+            .start_session_with_rng(&all, joka, settings, &mut rng)
+            .unwrap();
+        let mut unselected_drawn = 0_u32;
+        let mut already_read_drawn = 0_u32;
+        let mut unselected_counts: HashMap<u8, u32> = HashMap::new();
+        let mut already_read_counts: HashMap<u8, u32> = HashMap::new();
+        let mut prev_id: Option<u8> = None;
+
+        while snap.phase == SessionPhase::Playing {
+            let card = snap.current_card.as_ref().unwrap();
+            assert_ne!(prev_id, Some(card.poem.id));
+            prev_id = Some(card.poem.id);
+            if card.role == CardRole::Karafuda {
+                match card.karafuda_source {
+                    Some(KarafudaSource::UnselectedColor) => {
+                        assert_eq!(card.poem.color, Color::Green);
+                        unselected_drawn += 1;
+                        *unselected_counts.entry(card.poem.id).or_insert(0) += 1;
+                    }
+                    Some(KarafudaSource::AlreadyRead) => {
+                        assert_eq!(card.poem.color, Color::Blue);
+                        already_read_drawn += 1;
+                        *already_read_counts.entry(card.poem.id).or_insert(0) += 1;
+                    }
+                    None => panic!("karafuda card must carry source"),
+                }
+            }
+            snap = engine.next_card_with_rng(&mut rng).unwrap();
+        }
+
+        assert_eq!(snap.phase, SessionPhase::Finished);
+        assert_eq!(snap.progress.drawn_target_cards, 20);
+        // 緑が20枚を超えて再セット後も出題され、既読青も2枚を超えて独立再セットされている
+        assert_eq!(unselected_drawn, 22);
+        assert_eq!(already_read_drawn, 4);
+        assert_eq!(unselected_counts.len(), 20);
+        assert!(unselected_counts.values().any(|&count| count >= 2));
+        assert_eq!(already_read_counts.len(), 2);
+        assert!(already_read_counts.values().all(|&count| count == 2));
+    }
+
+    #[test]
+    fn single_poem_unselected_master_avoids_consecutive_and_terminates() {
+        let poems = sample_poems();
+        let joka = sample_joka();
+        let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
+
+        // sample_poems では緑が1枚だけ（最小境界ケース）
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue],
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Custom,
+                probability_percent: 80,
+                max_count: None,
+                include_already_read: false,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: Some(vec![Color::Green]),
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        // 1枚目: 緑(空札) -> 2枚目: 緑が直前なので除外され青#1(本札) -> 3枚目: 緑が復活し再出題 -> 4枚目: 青#2 -> 終了
+        let mut rng = ScriptedRng::always(0, 0);
+        let mut snap = engine
+            .start_session_with_rng(&poems, joka, settings, &mut rng)
+            .unwrap();
+        let mut roles = Vec::new();
+        let mut prev_id: Option<u8> = None;
+
+        while snap.phase == SessionPhase::Playing {
+            let card = snap.current_card.as_ref().unwrap();
+            assert_ne!(prev_id, Some(card.poem.id));
+            prev_id = Some(card.poem.id);
+            roles.push(card.role);
+            snap = engine.next_card_with_rng(&mut rng).unwrap();
+        }
+
+        assert_eq!(snap.phase, SessionPhase::Finished);
+        assert_eq!(
+            roles,
+            vec![
+                CardRole::Karafuda,
+                CardRole::Target,
+                CardRole::Karafuda,
+                CardRole::Target
+            ]
+        );
+    }
+
+    #[test]
+    fn statistical_auto_unselected_color_refill_preserves_80_percent_probability() {
+        let all = crate::data::all_poems();
+        let joka = crate::data::joka();
+
+        // 自動（未選択色）モードで4色選択（本札80枚・未選択1色=緑20枚）・確率80%・上限なし
+        // 1試合あたり期待空札数は320枚（緑20枚の16周分）。再セットなしでは20枚で頭打ちになり確率が崩壊する。
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue, Color::Pink, Color::Yellow, Color::Orange],
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Custom,
+                probability_percent: 80,
+                max_count: None,
+                include_already_read: false,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: None,
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        let mut total_draws: u32 = 0;
+        let mut total_karafuda: u32 = 0;
+
+        for _ in 0..20 {
+            let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
+            let mut snap = engine
+                .start_session(&all, joka.clone(), settings.clone())
+                .unwrap();
+            let mut prev_id: Option<u8> = None;
+            let mut last_role = None;
+
+            while snap.phase == SessionPhase::Playing {
+                let card = snap.current_card.as_ref().unwrap();
+                assert_ne!(prev_id, Some(card.poem.id));
+                prev_id = Some(card.poem.id);
+                total_draws += 1;
+                if card.role == CardRole::Karafuda {
+                    assert_eq!(card.poem.color, Color::Green);
+                    assert_eq!(card.karafuda_source, Some(KarafudaSource::UnselectedColor));
+                    total_karafuda += 1;
+                }
+                last_role = Some(card.role);
+                snap = engine.next_card().unwrap();
+            }
+
+            assert_eq!(snap.phase, SessionPhase::Finished);
+            assert_eq!(snap.progress.drawn_target_cards, 80);
+            assert!(
+                snap.progress.drawn_karafuda_cards > 20,
+                "expected >20 karafuda via auto pool refill, got {}",
+                snap.progress.drawn_karafuda_cards
+            );
+            assert_eq!(last_role, Some(CardRole::Target));
+        }
+
+        let observed_rate = f64::from(total_karafuda) / f64::from(total_draws);
+        assert!(
+            (0.75..=0.85).contains(&observed_rate),
+            "expected auto-mode 80% karafuda rate (0.75..=0.85), observed {observed_rate:.4} ({total_karafuda}/{total_draws})"
+        );
+    }
+
+    #[test]
+    fn statistical_all_five_colors_already_read_refill_preserves_50_percent_probability_from_third_card()
+     {
+        let all = crate::data::all_poems();
+        let joka = crate::data::joka();
+
+        // 全5色（本札100枚）＋既読本札ON＋確率50%＋上限なし
+        // 1〜2枚目は連続防止で本札、3枚目以降は再セットにより常に50%を維持する。
+        let settings = GameSettings {
+            selected_colors: Color::ALL.to_vec(),
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Heavy,
+                probability_percent: 50,
+                max_count: None,
+                include_already_read: true,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: None,
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        let mut eligible_draws: u32 = 0;
+        let mut total_karafuda: u32 = 0;
+        let mut saw_multi_cycle_reuse = false;
+
+        for _ in 0..50 {
+            let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
+            let mut snap = engine
+                .start_session(&all, joka.clone(), settings.clone())
+                .unwrap();
+            let mut seq: u32 = 0;
+            let mut prev_id: Option<u8> = None;
+            let mut last_role = None;
+            let mut reuse_counts: HashMap<u8, u32> = HashMap::new();
+
+            while snap.phase == SessionPhase::Playing {
+                let card = snap.current_card.as_ref().unwrap();
+                seq += 1;
+                assert_ne!(prev_id, Some(card.poem.id));
+                prev_id = Some(card.poem.id);
+                if seq <= 2 {
+                    assert_eq!(card.role, CardRole::Target);
+                } else {
+                    eligible_draws += 1;
+                    if card.role == CardRole::Karafuda {
+                        assert_eq!(card.karafuda_source, Some(KarafudaSource::AlreadyRead));
+                        total_karafuda += 1;
+                        let count = reuse_counts.entry(card.poem.id).or_insert(0);
+                        *count += 1;
+                        if *count >= 2 {
+                            saw_multi_cycle_reuse = true;
+                        }
+                    }
+                }
+                last_role = Some(card.role);
+                snap = engine.next_card().unwrap();
+            }
+
+            assert_eq!(snap.phase, SessionPhase::Finished);
+            assert_eq!(snap.progress.drawn_target_cards, 100);
+            assert_eq!(last_role, Some(CardRole::Target));
+        }
+
+        assert!(saw_multi_cycle_reuse);
+        let observed_rate = f64::from(total_karafuda) / f64::from(eligible_draws);
+        assert!(
+            (0.45..=0.55).contains(&observed_rate),
+            "expected all-5-color already-read 50% rate from card 3 onward (0.45..=0.55), observed {observed_rate:.4} ({total_karafuda}/{eligible_draws})"
+        );
     }
 
     #[test]

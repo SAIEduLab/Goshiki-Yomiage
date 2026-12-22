@@ -433,6 +433,64 @@ mod tests {
     }
 
     #[test]
+    fn app_state_refills_single_karafuda_color_pool_without_breaking_probability() {
+        let state = AppState::default();
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue],
+            include_joka: false,
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Custom,
+                probability_percent: 80,
+                max_count: None,
+                include_already_read: false,
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: Some(vec![Color::Green]),
+            },
+            speech: SpeechSettings::default(),
+        };
+
+        let mut max_karafuda_in_single_game = 0_u32;
+        for _ in 0..5 {
+            let mut snap = state.start_session_inner(settings.clone()).unwrap();
+            let mut prev_id: Option<u8> = None;
+            let mut last_role = None;
+
+            while snap.phase == SessionPhase::Playing {
+                let card = snap.current_card.as_ref().unwrap();
+                assert_ne!(prev_id, Some(card.poem.id));
+                prev_id = Some(card.poem.id);
+                match card.role {
+                    CardRole::Target => {
+                        assert_eq!(card.poem.color, Color::Blue);
+                        assert_eq!(card.karafuda_source, None);
+                    }
+                    CardRole::Karafuda => {
+                        assert_eq!(card.poem.color, Color::Green);
+                        assert_eq!(card.karafuda_source, Some(KarafudaSource::UnselectedColor));
+                    }
+                }
+                last_role = Some(card.role);
+                snap = state.next_card_inner().unwrap();
+            }
+
+            assert_eq!(snap.phase, SessionPhase::Finished);
+            assert_eq!(snap.progress.drawn_target_cards, 20);
+            assert_eq!(last_role, Some(CardRole::Target));
+            if snap.progress.drawn_karafuda_cards > max_karafuda_in_single_game {
+                max_karafuda_in_single_game = snap.progress.drawn_karafuda_cards;
+            }
+        }
+
+        // 緑20枚指定＋80%・上限なしのため、再セットにより必ず1試合20枚超のお手つきが発生する
+        assert!(
+            max_karafuda_in_single_game > 20,
+            "expected >20 karafuda in at least one game via pool refill, got {max_karafuda_in_single_game}"
+        );
+    }
+
+    #[test]
     fn get_audio_clip_rejects_out_of_range_poem_id_for_all_voices_and_styles() {
         for voice in EmbeddedVoiceId::ALL {
             for style in ReadingStyle::ALL {

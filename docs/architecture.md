@@ -104,9 +104,9 @@ stateDiagram-v2
 
 - `selected_colors` は重複除去し `Color::ALL` 順へ正規化する。空の場合は `AppError::NoColorsSelected`。
 - **本札デッキ（ターゲット札）**: `selected_colors` に属する全歌（20〜100 枚）を `domain::shuffle_slice` でシャッフルし、順に消化する。
-- **お手つき候補プール（2 系統）**:
-  - **未選択色プール（`KarafudaSource::UnselectedColor`）**: `karafuda.allowed_colors` が `None`（自動モード）のときは `Color::ALL` から `selected_colors` を除いた未選択色の全歌（0〜80 枚）。`Some(colors)`（色指定モード）のときは重複除去および `selected_colors` との重複自動除外を行った指定色の全歌（0〜80 枚、空配列可）。
-  - **既読本札プール（`KarafudaSource::AlreadyRead`）**: `karafuda.include_already_read == true` の場合、既に読み終えた本札もお手つき候補へ加える（既読本札がまだ 0 枚の序盤は未選択色プールのみ、全 5 色選択時でも 1 枚本札を読み終えた後は既読本札から抽選可能）。
+- **お手つき候補プール（2 系統・使い切り時自動再セット）**:
+  - **未選択色プール（`KarafudaSource::UnselectedColor`）**: `karafuda.allowed_colors` が `None`（自動モード）のときは `Color::ALL` から `selected_colors` を除いた未選択色の全歌（0〜80 枚）。`Some(colors)`（色指定モード）のときは重複除去および `selected_colors` との重複自動除外を行った指定色の全歌（0〜80 枚、空配列可）。1 周使い切った時点で試合開始時の未選択色マスタープールから自動再セットし、自動モード・色指定モードを問わず完全独立確率を維持する（再セット直後を含め直前と同一歌の連続は除外）。
+  - **既読本札プール（`KarafudaSource::AlreadyRead`）**: `karafuda.include_already_read == true` の場合、既に読み終えた本札もお手つき候補へ加える（直前と同一歌の連続は禁止のため、全 5 色選択時は 1〜2 枚目が本札、3 枚目以降から既読本札を抽選）。未使用かつ直前でない既読本札を使い切った時点で再利用済み履歴を自動リセットし、未選択色プールと独立して枯渇を防ぎ完全独立確率を維持する。
 - **各ドローごとの独立確率抽選＆本札完読即終了**:
   - 事前に空札の固定ノルマを山札へ押し込む方式は採用しない。各ドロー時に以下の条件をすべて満たす場合のみ、確率 `p` でお手つき札を抽選する：
     1. `karafuda.enabled == true` かつ残り本札が 1 枚以上存在する（**残り本札が 0 枚になった次操作で即座に `SessionPhase::Finished` へ遷移**し、場に本札 0 枚の状態で空札を読むことは決して起きない）。

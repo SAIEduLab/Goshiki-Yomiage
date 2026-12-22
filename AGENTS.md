@@ -58,8 +58,8 @@
 6. **空札（お手つき）と境界条件の厳格扱い**:
    - 本札と空札は必ず `CardRole::Target` / `CardRole::Karafuda` で厳格に区別し、空札の出どころは `DrawnCard.karafuda_source: Option<KarafudaSource>`（`UnselectedColor` / `AlreadyRead`）で明示する（`bool` フラグや暗黙の ID 判定は禁止）。
    - お手つき札は事前ノルマ制を廃し、**各ドローごとの独立確率抽選**（`KarafudaSettings.probability_percent: 0..=80`、`KARAFUDA_PROBABILITY_MAX = 80`）と 1 試合の上限枚数（`KarafudaSettings.max_count: Option<u8>` [`0..=100`]）で制御する。
-   - `KarafudaSettings.allowed_colors`（`None`: 自動［未選択色すべて］ / `Some(colors)`: 指定色のみ［空配列可］）で未選択色の空札候補を任意指定でき、本札色と重複する色はドメイン・UI の両方で自動除外する。
-   - `KarafudaSettings.include_already_read`（デフォルト `false`）を有効にすると、既に詠み終えた本札もお手つき候補（`KarafudaSource::AlreadyRead`）に含められる。
+   - `KarafudaSettings.allowed_colors`（`None`: 自動［未選択色すべて］ / `Some(colors)`: 指定色のみ［空配列可］）で未選択色の空札候補を任意指定でき、本札色と重複する色はドメイン・UI の両方で自動除外する。未選択色プール（自動・色指定とも）は 1 周使い切った時点で試合開始時のマスタープールから自動再セットし、枯渇によって完全独立確率が崩れないようにする（直前と同一歌の連続は除外）。
+   - `KarafudaSettings.include_already_read`（デフォルト `false`）を有効にすると、既に詠み終えた本札もお手つき候補（`KarafudaSource::AlreadyRead`）に含められる。未使用かつ直前でない既読本札を使い切った時点で再利用済み履歴を自動リセットし、未選択色プールと独立して枯渇を防ぐ（全 5 色選択＋既読本札 ON の 1〜2 枚目は連続防止のため本札、3 枚目以降はずっと完全確率を維持）。
    - `KarafudaSettings.activate_below_remaining`（`None` または `2..=100`）で「残り本札が指定枚数を切ってから（残り `N - 1` 枚以下）お手つき抽選開始」を厳密に制御し、**最後の本札を読み終えた時点で即座に `SessionPhase::Finished` へ遷移**する（場に本札 0 枚で空札を読む状態を起こさない）。
    - `GameSettings.include_joka` のデフォルトは `false`（序歌なし）とする。
    - 全 5 色選択時や空札指定色が空（かつ `include_already_read == false`）の状態で空札が有効でも、パニック・ゼロ除算・重複混入を起こさず安全に開始し、`karafuda_pool_empty: true` と適切な `notice` を返す。

@@ -1,5 +1,13 @@
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import {
@@ -1333,5 +1341,84 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
     expect(mock.spies.getAudioClip).not.toHaveBeenCalled();
     expect(audios.length).toBe(0);
     expect(screen.getByText(/第 1 番/)).toBeTruthy();
+  });
+
+  it("再セットで同じ歌が空札として複数回履歴に出ても通し番号単位で表示・詳細展開できる", async () => {
+    const historyCards: DrawnCard[] = [
+      {
+        sequenceNumber: 1,
+        poem: POEM_KARAFUDA,
+        role: "karafuda",
+        karafudaSource: "unselectedColor",
+        dynamicKimariji: "ち",
+      },
+      {
+        sequenceNumber: 2,
+        poem: POEM_TARGET,
+        role: "target",
+        karafudaSource: null,
+        dynamicKimariji: "あきの",
+      },
+      {
+        sequenceNumber: 3,
+        poem: POEM_KARAFUDA,
+        role: "karafuda",
+        karafudaSource: "unselectedColor",
+        dynamicKimariji: "ち",
+      },
+      {
+        sequenceNumber: 4,
+        poem: POEM_TARGET,
+        role: "karafuda",
+        karafudaSource: "alreadyRead",
+        dynamicKimariji: "あきの",
+      },
+    ];
+    const currentCard: DrawnCard = {
+      sequenceNumber: 5,
+      poem: {
+        ...POEM_TARGET,
+        id: 2,
+      },
+      role: "target",
+      karafudaSource: null,
+      dynamicKimariji: "はるす",
+    };
+
+    const mock = createMockIpc(
+      makeSnapshot({
+        phase: "playing",
+        playbackStage: "completed",
+        currentCard,
+        history: historyCards,
+        progress: {
+          drawnTotal: 5,
+          totalTargetCards: 20,
+          drawnTargetCards: 2,
+          remainingTargetCards: 18,
+          drawnKarafudaCards: 3,
+          karafudaPoolSize: 20,
+        },
+      }),
+    );
+
+    render(<App ipcClient={mock.client} />);
+    await screen.findByTestId("reading-card");
+
+    // 履歴ドロワーを開く
+    fireEvent.click(screen.getByRole("button", { name: /履歴/ }));
+    const historyDialog = await screen.findByRole("dialog", { name: "読み上げ履歴" });
+    expect(within(historyDialog).getByText("計 4枚")).toBeTruthy();
+    expect(within(historyDialog).getByText("お手つき 3")).toBeTruthy();
+
+    // 同じ歌（17番）の #1 と #3 が別エントリとして描画され、#3 だけを展開できる
+    const entry3 = within(historyDialog).getByRole("button", { name: /#3/ });
+    const entry1 = within(historyDialog).getByRole("button", { name: /#1/ });
+    expect(entry1.getAttribute("aria-expanded")).toBe("false");
+    expect(entry3.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(entry3);
+    expect(entry3.getAttribute("aria-expanded")).toBe("true");
+    expect(entry1.getAttribute("aria-expanded")).toBe("false");
   });
 });
