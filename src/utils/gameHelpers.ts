@@ -69,7 +69,85 @@ export const PLAYBACK_RATE_PRESETS: readonly PlaybackRatePreset[] = [
 
 export const KARAFUDA_THRESHOLD_MIN = 2;
 export const KARAFUDA_THRESHOLD_MAX = 100;
-export const KARAFUDA_THRESHOLD_PRESETS: readonly number[] = [5, 8, 10];
+export const KARAFUDA_THRESHOLD_PRESETS: readonly number[] = [3, 5, 8, 10, 15];
+export const KARAFUDA_COUNT_MIN = 0;
+export const KARAFUDA_COUNT_MAX = 100;
+export const KARAFUDA_FIXED_COUNT_PRESETS: readonly number[] = [1, 3, 5, 10, 20];
+
+export function getUnselectedColors(selectedColors: readonly Color[]): Color[] {
+  const selectedSet = new Set<Color>(selectedColors);
+  return COLOR_VALUES.filter((color) => !selectedSet.has(color));
+}
+
+/**
+ * 空札の許可色設定を正規化する（重複除去・本札色との重複を自動除外・公式五色順）。
+ */
+export function normalizeKarafudaAllowedColors(
+  allowedColors: readonly Color[] | null,
+  selectedColors: readonly Color[],
+): Color[] | null {
+  if (allowedColors === null) {
+    return null;
+  }
+  const selectedSet = new Set<Color>(selectedColors);
+  const allowedSet = new Set<Color>(allowedColors);
+  return COLOR_VALUES.filter(
+    (color) => allowedSet.has(color) && !selectedSet.has(color),
+  );
+}
+
+/**
+ * 本札色と空札設定から、実際に空札候補プールとして使う色一覧を返す。
+ */
+export function resolveKarafudaPoolColors(
+  selectedColors: readonly Color[],
+  allowedColors: readonly Color[] | null,
+): Color[] {
+  const selectedSet = new Set<Color>(selectedColors);
+  if (allowedColors === null) {
+    return COLOR_VALUES.filter((color) => !selectedSet.has(color));
+  }
+  const allowedSet = new Set<Color>(allowedColors);
+  return COLOR_VALUES.filter(
+    (color) => allowedSet.has(color) && !selectedSet.has(color),
+  );
+}
+
+export function clampKarafudaCount(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 5;
+  }
+  return Math.max(
+    KARAFUDA_COUNT_MIN,
+    Math.min(KARAFUDA_COUNT_MAX, Math.round(value)),
+  );
+}
+
+export function parseKarafudaCountInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed)) {
+    return null;
+  }
+  return clampKarafudaCount(parsed);
+}
+
+export function formatKarafudaColorsSummary(
+  selectedColors: readonly Color[],
+  allowedColors: readonly Color[] | null,
+): string {
+  if (allowedColors === null) {
+    return "未選択色すべて";
+  }
+  const poolColors = resolveKarafudaPoolColors(selectedColors, allowedColors);
+  if (poolColors.length === 0) {
+    return "未選択";
+  }
+  return poolColors.map((color) => COLOR_LABELS_JA[color]).join("・");
+}
 
 export interface KarafudaActivationInfo {
   readonly mode: "fromStart" | "belowRemaining";
@@ -222,6 +300,7 @@ export function defaultRatioForKarafudaPreset(preset: KarafudaPreset): number {
 
 export interface DeckEstimate {
   readonly targetCount: number;
+  readonly karafudaPoolColors: readonly Color[];
   readonly karafudaPoolCount: number;
   readonly estimatedKarafudaCount: number;
   readonly totalEstimatedCount: number;
@@ -229,7 +308,7 @@ export interface DeckEstimate {
 }
 
 /**
- * 選択色・空札設定から、バックエンド（docs/architecture.md §3.2）と同一の
+ * 選択色・空札設定から、バックエンド（`src-tauri/src/domain/deck.rs`）と同一の
  * 完全整数演算で想定山札枚数を算出する。
  */
 export function estimateDeckCounts(
@@ -246,6 +325,11 @@ export function estimateDeckCounts(
   }
 
   const selectedSet = new Set<Color>(selectedColors);
+  const karafudaPoolColors = resolveKarafudaPoolColors(
+    selectedColors,
+    karafuda.allowedColors,
+  );
+  const karafudaPoolColorSet = new Set<Color>(karafudaPoolColors);
   let targetCount = 0;
   let karafudaPoolCount = 0;
 
@@ -253,7 +337,7 @@ export function estimateDeckCounts(
     const count = countByColor.get(color) ?? 20;
     if (selectedSet.has(color)) {
       targetCount += count;
-    } else {
+    } else if (karafudaPoolColorSet.has(color)) {
       karafudaPoolCount += count;
     }
   }
@@ -261,24 +345,24 @@ export function estimateDeckCounts(
   const isAllColorsSelected = selectedSet.size === COLOR_VALUES.length;
 
   let estimatedKarafudaCount = 0;
-  if (
-    karafuda.enabled &&
-    karafuda.preset !== "none" &&
-    karafudaPoolCount > 0 &&
-    targetCount > 0
-  ) {
-    const ratio =
-      karafuda.preset === "custom"
-        ? karafuda.ratioPercent
-        : defaultRatioForKarafudaPreset(karafuda.preset);
-    const desired = Math.floor((targetCount * ratio + 50) / 100);
-    const capped =
-      karafuda.maxCount !== null ? Math.min(desired, karafuda.maxCount) : desired;
-    estimatedKarafudaCount = Math.min(capped, karafudaPoolCount);
+  if (karafuda.enabled && karafudaPoolCount > 0 && targetCount > 0) {
+    if (karafuda.fixedCount !== null) {
+      estimatedKarafudaCount = Math.min(karafuda.fixedCount, karafudaPoolCount);
+    } else if (karafuda.preset !== "none") {
+      const ratio =
+        karafuda.preset === "custom"
+          ? karafuda.ratioPercent
+          : defaultRatioForKarafudaPreset(karafuda.preset);
+      const desired = Math.floor((targetCount * ratio + 50) / 100);
+      const capped =
+        karafuda.maxCount !== null ? Math.min(desired, karafuda.maxCount) : desired;
+      estimatedKarafudaCount = Math.min(capped, karafudaPoolCount);
+    }
   }
 
   return {
     targetCount,
+    karafudaPoolColors,
     karafudaPoolCount,
     estimatedKarafudaCount,
     totalEstimatedCount: targetCount + estimatedKarafudaCount,

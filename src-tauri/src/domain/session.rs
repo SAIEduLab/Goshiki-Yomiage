@@ -2,9 +2,12 @@
 //!
 //! Tauri・I/O に一切依存しない純粋ドメイン層。
 
-use crate::domain::deck::{build_deck, normalize_selected_colors};
+use crate::domain::deck::{
+    build_deck, normalize_karafuda_allowed_colors, normalize_selected_colors,
+    resolve_karafuda_pool_colors,
+};
 use crate::domain::types::{
-    AppError, CardRole, Color, DrawnCard, GameSettings, Joka, PlaybackStage, Poem, SessionPhase,
+    AppError, CardRole, DrawnCard, GameSettings, Joka, PlaybackStage, Poem, SessionPhase,
     SessionProgress, SessionSnapshot,
 };
 
@@ -29,9 +32,18 @@ pub struct SessionEngine {
 
 impl SessionEngine {
     /// 初期状態（`SessionPhase::Idle`）のエンジンを生成する。
-    pub fn new(joka: Joka, settings: GameSettings) -> Self {
-        let karafuda_pool_empty = normalize_selected_colors(&settings.selected_colors)
-            .is_ok_and(|colors| colors.len() == Color::ALL.len());
+    pub fn new(joka: Joka, mut settings: GameSettings) -> Self {
+        let karafuda_pool_empty = match normalize_selected_colors(&settings.selected_colors) {
+            Ok(selected) => {
+                settings.karafuda.allowed_colors = normalize_karafuda_allowed_colors(
+                    settings.karafuda.allowed_colors.as_deref(),
+                    &selected,
+                );
+                resolve_karafuda_pool_colors(&selected, settings.karafuda.allowed_colors.as_deref())
+                    .is_empty()
+            }
+            Err(_) => true,
+        };
         Self {
             phase: SessionPhase::Idle,
             playback_stage: PlaybackStage::Idle,
@@ -129,10 +141,18 @@ impl SessionEngine {
     ) -> Result<SessionSnapshot, AppError> {
         settings.validate()?;
         settings.selected_colors = normalize_selected_colors(&settings.selected_colors)?;
+        settings.karafuda.allowed_colors = normalize_karafuda_allowed_colors(
+            settings.karafuda.allowed_colors.as_deref(),
+            &settings.selected_colors,
+        );
 
         self.settings = settings;
         if self.phase == SessionPhase::Idle {
-            self.karafuda_pool_empty = self.settings.selected_colors.len() == Color::ALL.len();
+            self.karafuda_pool_empty = resolve_karafuda_pool_colors(
+                &self.settings.selected_colors,
+                self.settings.karafuda.allowed_colors.as_deref(),
+            )
+            .is_empty();
         }
         Ok(self.snapshot())
     }
@@ -146,6 +166,10 @@ impl SessionEngine {
     ) -> Result<SessionSnapshot, AppError> {
         settings.validate()?;
         settings.selected_colors = normalize_selected_colors(&settings.selected_colors)?;
+        settings.karafuda.allowed_colors = normalize_karafuda_allowed_colors(
+            settings.karafuda.allowed_colors.as_deref(),
+            &settings.selected_colors,
+        );
 
         let built = build_deck(all_poems, &settings)?;
 
@@ -258,7 +282,11 @@ impl SessionEngine {
         self.total_karafuda_cards = 0;
         self.drawn_target_cards = 0;
         self.drawn_karafuda_cards = 0;
-        self.karafuda_pool_empty = self.settings.selected_colors.len() == Color::ALL.len();
+        self.karafuda_pool_empty = resolve_karafuda_pool_colors(
+            &self.settings.selected_colors,
+            self.settings.karafuda.allowed_colors.as_deref(),
+        )
+        .is_empty();
         self.notice = None;
         self.snapshot()
     }
@@ -287,7 +315,7 @@ impl SessionEngine {
 mod tests {
     use super::*;
     use crate::domain::types::{
-        EmbeddedVoiceId, KamiVerse, KarafudaPreset, KarafudaSettings, ShimoVerse,
+        Color, EmbeddedVoiceId, KamiVerse, KarafudaPreset, KarafudaSettings, ShimoVerse,
         SpeechBackendKind, SpeechSettings,
     };
 
@@ -361,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_transitions_are_rejected_in_idle_joka_paused_and_finished() -> Result<(), AppError> {
+    fn invalid_transitions_are_rejected_in_idle_joka_paused_and_finished() {
         let poems = sample_poems();
         let joka = sample_joka();
         let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
@@ -397,7 +425,8 @@ mod tests {
         ));
         assert_eq!(
             engine
-                .set_playback_stage(PlaybackStage::Idle)?
+                .set_playback_stage(PlaybackStage::Idle)
+                .unwrap()
                 .playback_stage,
             PlaybackStage::Idle
         );
@@ -407,7 +436,7 @@ mod tests {
             include_joka: true,
             ..GameSettings::default()
         };
-        let _ = engine.start_session(&poems, joka, settings)?;
+        let _ = engine.start_session(&poems, joka, settings).unwrap();
         // Joka 中は pause 不可（Paused 不変条件: current_card == Some）
         assert!(matches!(
             engine.pause_session(),
@@ -418,15 +447,15 @@ mod tests {
         ));
         assert_eq!(
             engine
-                .set_playback_stage(PlaybackStage::ReadingKami)?
+                .set_playback_stage(PlaybackStage::ReadingKami)
+                .unwrap()
                 .playback_stage,
             PlaybackStage::ReadingKami
         );
-        Ok(())
     }
 
     #[test]
-    fn full_lifecycle_with_joka_pause_resume_stage_sync_and_finish() -> Result<(), AppError> {
+    fn full_lifecycle_with_joka_pause_resume_stage_sync_and_finish() {
         let poems = sample_poems();
         let joka = sample_joka();
         let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
@@ -439,8 +468,10 @@ mod tests {
                 preset: KarafudaPreset::Heavy,
                 ratio_percent: 50,
                 max_count: Some(1),
+                fixed_count: None,
                 reveal_role_immediately: true,
                 activate_below_remaining: None,
+                allowed_colors: None,
             },
             speech: SpeechSettings {
                 backend: SpeechBackendKind::Embedded,
@@ -449,7 +480,9 @@ mod tests {
             },
         };
 
-        let snap = engine.start_session(&poems, joka.clone(), settings)?;
+        let snap = engine
+            .start_session(&poems, joka.clone(), settings)
+            .unwrap();
         assert_eq!(snap.phase, SessionPhase::Joka);
         assert!(snap.current_card.is_none());
         assert_eq!(snap.history, Vec::new());
@@ -461,20 +494,21 @@ mod tests {
         assert_eq!(snap.progress.remaining_karafuda_cards, 1);
 
         // Card 1
-        let snap1 = engine.next_card()?;
+        let snap1 = engine.next_card().unwrap();
         assert_eq!(snap1.phase, SessionPhase::Playing);
         assert_eq!(snap1.playback_stage, PlaybackStage::Idle);
         assert!(snap1.current_card.is_some());
         assert_eq!(snap1.progress.drawn_total, 1);
         assert_eq!(
             engine
-                .set_playback_stage(PlaybackStage::ReadingShimoFirst)?
+                .set_playback_stage(PlaybackStage::ReadingShimoFirst)
+                .unwrap()
                 .playback_stage,
             PlaybackStage::ReadingShimoFirst
         );
 
         // Pause & Resume
-        let paused = engine.pause_session()?;
+        let paused = engine.pause_session().unwrap();
         assert_eq!(paused.phase, SessionPhase::Paused);
         assert_eq!(paused.playback_stage, PlaybackStage::Idle);
         assert_eq!(paused.current_card, snap1.current_card);
@@ -486,21 +520,21 @@ mod tests {
             })
         ));
 
-        let resumed = engine.resume_session()?;
+        let resumed = engine.resume_session().unwrap();
         assert_eq!(resumed.phase, SessionPhase::Playing);
         assert_eq!(resumed.current_card, snap1.current_card);
 
         // Card 2 -> Pause -> next_card allowed from Paused
-        let snap2 = engine.next_card()?;
+        let snap2 = engine.next_card().unwrap();
         assert_eq!(snap2.history.len(), 1);
-        let _ = engine.pause_session()?;
-        let snap3 = engine.next_card()?;
+        let _ = engine.pause_session().unwrap();
+        let snap3 = engine.next_card().unwrap();
         assert_eq!(snap3.history.len(), 2);
         assert_eq!(snap3.progress.remaining_target_cards, 0);
         assert_eq!(snap3.progress.remaining_karafuda_cards, 0);
 
         // Finish & Reset
-        let finished = engine.next_card()?;
+        let finished = engine.next_card().unwrap();
         assert_eq!(finished.phase, SessionPhase::Finished);
         assert!(finished.current_card.is_none());
         assert_eq!(finished.history.len(), 3);
@@ -518,11 +552,10 @@ mod tests {
         assert_eq!(reset.history, Vec::new());
         assert_eq!(reset.settings.selected_colors, vec![Color::Blue]);
         assert!((reset.settings.speech.playback_rate - 1.25).abs() < f64::EPSILON);
-        Ok(())
     }
 
     #[test]
-    fn start_without_joka_draws_first_card_immediately() -> Result<(), AppError> {
+    fn start_without_joka_draws_first_card_immediately() {
         let poems = sample_poems();
         let joka = sample_joka();
         let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
@@ -532,18 +565,16 @@ mod tests {
             ..GameSettings::default()
         };
 
-        let snap = engine.start_session(&poems, joka, settings)?;
+        let snap = engine.start_session(&poems, joka, settings).unwrap();
         assert_eq!(snap.phase, SessionPhase::Playing);
         assert!(snap.current_card.is_some());
         assert_eq!(snap.progress.drawn_total, 1);
         assert_eq!(snap.progress.remaining_target_cards, 1);
         assert!(engine.peek_next_card().is_some());
-        Ok(())
     }
 
     #[test]
-    fn update_settings_applies_live_playback_rate_and_rejects_invalid_values()
-    -> Result<(), AppError> {
+    fn update_settings_applies_live_playback_rate_and_rejects_invalid_values() {
         let poems = sample_poems();
         let joka = sample_joka();
         let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
@@ -552,14 +583,14 @@ mod tests {
             include_joka: false,
             ..GameSettings::default()
         };
-        let _ = engine.start_session(&poems, joka, initial.clone())?;
+        let _ = engine.start_session(&poems, joka, initial.clone()).unwrap();
 
         let mut live_update = initial;
         live_update.speech.voice = EmbeddedVoiceId::Zundamon;
         live_update.speech.playback_rate = 1.5;
         live_update.speech.auto_advance = true;
         live_update.speech.volume = 0.75;
-        let updated = engine.update_settings(live_update.clone())?;
+        let updated = engine.update_settings(live_update.clone()).unwrap();
         assert_eq!(updated.phase, SessionPhase::Playing);
         assert_eq!(updated.settings.speech.voice, EmbeddedVoiceId::Zundamon);
         assert!((updated.settings.speech.playback_rate - 1.5).abs() < f64::EPSILON);
@@ -575,12 +606,10 @@ mod tests {
         let reset = engine.reset_session(sample_joka());
         assert_eq!(reset.phase, SessionPhase::Idle);
         assert_eq!(reset.settings.speech.voice, EmbeddedVoiceId::Zundamon);
-        Ok(())
     }
 
     #[test]
-    fn session_with_activate_below_remaining_enforces_endgame_karafuda_and_final_target()
-    -> Result<(), AppError> {
+    fn session_with_activate_below_remaining_enforces_endgame_karafuda_and_final_target() {
         let all = crate::data::all_poems();
         let joka = crate::data::joka();
         let mut engine = SessionEngine::new(joka.clone(), GameSettings::default());
@@ -592,24 +621,21 @@ mod tests {
                 preset: KarafudaPreset::Standard,
                 ratio_percent: 25,
                 max_count: None,
+                fixed_count: None,
                 reveal_role_immediately: true,
                 activate_below_remaining: Some(5),
+                allowed_colors: None,
             },
             speech: SpeechSettings::default(),
         };
 
-        let mut snap = engine.start_session(&all, joka, settings)?;
+        let mut snap = engine.start_session(&all, joka, settings).unwrap();
         assert_eq!(snap.phase, SessionPhase::Playing);
         assert_eq!(snap.progress.total_cards, 25);
 
         let mut drawn = Vec::with_capacity(25);
         for seq in 1_u32..=25 {
-            let card = snap
-                .current_card
-                .clone()
-                .ok_or_else(|| AppError::Internal {
-                    message: "expected card".to_owned(),
-                })?;
+            let card = snap.current_card.clone().unwrap();
             assert_eq!(card.sequence_number, seq);
             if seq <= 16 {
                 assert_eq!(card.role, CardRole::Target);
@@ -622,13 +648,47 @@ mod tests {
                 );
             }
             drawn.push(card);
-            snap = engine.next_card()?;
+            snap = engine.next_card().unwrap();
         }
 
         assert_eq!(snap.phase, SessionPhase::Finished);
         assert_eq!(drawn.last().map(|c| c.role), Some(CardRole::Target));
         assert_eq!(snap.progress.remaining_target_cards, 0);
         assert_eq!(snap.progress.remaining_karafuda_cards, 0);
-        Ok(())
+    }
+
+    #[test]
+    fn update_settings_auto_removes_overlapping_karafuda_colors() {
+        let mut engine = SessionEngine::new(sample_joka(), GameSettings::default());
+        let settings = GameSettings {
+            selected_colors: vec![Color::Blue, Color::Pink],
+            karafuda: KarafudaSettings {
+                enabled: true,
+                preset: KarafudaPreset::Standard,
+                ratio_percent: 25,
+                max_count: None,
+                fixed_count: Some(12),
+                reveal_role_immediately: true,
+                activate_below_remaining: None,
+                allowed_colors: Some(vec![Color::Pink, Color::Yellow, Color::Yellow]),
+            },
+            ..GameSettings::default()
+        };
+
+        let updated = engine.update_settings(settings).unwrap();
+        assert_eq!(
+            updated.settings.karafuda.allowed_colors,
+            Some(vec![Color::Yellow])
+        );
+        assert_eq!(updated.settings.karafuda.fixed_count, Some(12));
+        assert!(!updated.karafuda_pool_empty);
+
+        let cleared = GameSettings {
+            selected_colors: vec![Color::Blue, Color::Pink, Color::Yellow],
+            ..updated.settings
+        };
+        let after_overlap = engine.update_settings(cleared).unwrap();
+        assert_eq!(after_overlap.settings.karafuda.allowed_colors, Some(vec![]));
+        assert!(after_overlap.karafuda_pool_empty);
     }
 }

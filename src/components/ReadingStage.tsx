@@ -15,6 +15,7 @@ import {
   GOSHIKI_COLOR_META,
   describePlaybackStage,
   estimateDeckCounts,
+  formatKarafudaColorsSummary,
   formatVoiceLabel,
   getLiveKarafudaGateStatus,
 } from "../utils/gameHelpers";
@@ -475,9 +476,20 @@ export function ReadingStage({
                   <strong>
                     {estimate.isAllColorsSelected || estimate.estimatedKarafudaCount === 0
                       ? "なし"
-                      : settings.karafuda.activateBelowRemaining !== null
-                        ? `${String(estimate.estimatedKarafudaCount)}枚（残${String(settings.karafuda.activateBelowRemaining)}未満〜）`
-                        : `${String(estimate.estimatedKarafudaCount)}枚`}
+                      : (() => {
+                          const colorNote =
+                            settings.karafuda.allowedColors !== null
+                              ? `・${formatKarafudaColorsSummary(settings.selectedColors, settings.karafuda.allowedColors)}`
+                              : "";
+                          const gateNote =
+                            settings.karafuda.activateBelowRemaining !== null
+                              ? `・残${String(settings.karafuda.activateBelowRemaining)}未満〜`
+                              : "";
+                          const detail = `${colorNote}${gateNote}`.replace(/^・/, "");
+                          return detail.length > 0
+                            ? `${String(estimate.estimatedKarafudaCount)}枚（${detail}）`
+                            : `${String(estimate.estimatedKarafudaCount)}枚`;
+                        })()}
                   </strong>
                 </span>
                 <span className="idle-meta-item">
@@ -763,7 +775,9 @@ function ActiveReadingCard({
           >
             <span>空札・お手つき注意</span>
             <span className="karafuda-alert-sub">
-              未選択色「{colorMeta.label}」の札です
+              {settings.karafuda.allowedColors !== null
+                ? `空札指定色「${colorMeta.label}」の札です`
+                : `未選択色「${colorMeta.label}」の札です`}
             </span>
           </div>
         ) : null}

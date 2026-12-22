@@ -97,15 +97,16 @@ stateDiagram-v2
 
 - `selected_colors` は重複除去し `Color::ALL` 順へ正規化する。空の場合は `AppError::NoColorsSelected`。
 - **ターゲット札プール**: `selected_colors` に属する全歌（20〜100 枚）。
-- **空札プール**: `Color::ALL` から `selected_colors` を除いた未選択色の全歌（0〜80 枚）。
+- **空札プール**: `karafuda.allowed_colors` が `None`（自動モード）のときは `Color::ALL` から `selected_colors` を除いた未選択色の全歌（0〜80 枚）。`Some(colors)`（色指定モード）のときは重複除去および `selected_colors` との重複自動除外を行った指定色の全歌（0〜80 枚）。
 - **空札混入枚数の決定（完全整数演算・ゼロ除算なし）**:
-  - `karafuda.enabled == false` または `karafuda.preset == KarafudaPreset::None` のとき `actual_karafuda = 0`。
-  - それ以外のとき：
+  - `karafuda.enabled == false` または `karafuda_pool.is_empty()` のとき `actual_karafuda = 0`。
+  - `karafuda.fixed_count == Some(n)`（枚数直接指定モード、`0..=100`）のとき `actual_karafuda = usize::from(n).min(karafuda_pool.len())`。
+  - `karafuda.fixed_count == None`（割合モード）のとき、`karafuda.preset == KarafudaPreset::None` なら `0`、それ以外は：
     1. `ratio = match preset { Custom => ratio_percent, other => other.default_ratio_percent() }`
     2. `desired = (target_pool.len() * usize::from(ratio) + 50) / 100`
     3. `capped = karafuda.max_count.map_or(desired, |m| desired.min(usize::from(m)))`
     4. `actual_karafuda = capped.min(karafuda_pool.len())`
-  - **全 5 色選択時エッジケース**: `karafuda_pool.is_empty()` のため `actual_karafuda = 0` とし、`karafuda.enabled == true` ならエラーにせず安全開始して `karafuda_pool_empty = true` と日本語 `notice` を設定する。
+  - **全 5 色選択時・空札色未選択時エッジケース**: `karafuda_pool.is_empty()` のため `actual_karafuda = 0` とし、`karafuda.enabled == true` ならエラーにせず安全開始して `karafuda_pool_empty = true` と日本語 `notice` を設定する。
 - **空札混入開始タイミング（`activate_below_remaining: Option<u32>`）と厳格型区別・シャッフル**:
   - `activate_below_remaining` は `None`（最初から混入）または `Some(threshold)`（`2..=100`、対象色の残り本札が `threshold` 枚を切った［残り `threshold - 1` 枚以下になった］終盤区間から混入開始）。範囲外（`<= 1` または `> 100`）は `AppError::InvalidSettings`。
   - `Some(threshold)` かつ `2 <= threshold <= target_pool.len()` の場合：

@@ -1,5 +1,3 @@
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
-
 pub mod audio_assets;
 pub mod data;
 pub mod domain;
@@ -71,8 +69,11 @@ impl AppState {
     }
 }
 
-fn emit_snapshot(app: &AppHandle, snapshot: &SessionSnapshot) {
-    let _ = app.emit(SESSION_UPDATED_EVENT, snapshot);
+fn emit_snapshot(app: &AppHandle, snapshot: &SessionSnapshot) -> Result<(), AppError> {
+    app.emit(SESSION_UPDATED_EVENT, snapshot)
+        .map_err(|err| AppError::Internal {
+            message: format!("セッション更新イベントの送信に失敗しました: {err}"),
+        })
 }
 
 #[tauri::command]
@@ -103,7 +104,7 @@ fn update_settings(
     settings: GameSettings,
 ) -> Result<SessionSnapshot, AppError> {
     let snapshot = state.update_settings_inner(settings)?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
@@ -114,28 +115,28 @@ fn start_session(
     settings: GameSettings,
 ) -> Result<SessionSnapshot, AppError> {
     let snapshot = state.start_session_inner(settings)?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn next_card(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, AppError> {
     let snapshot = state.next_card_inner()?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn pause_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, AppError> {
     let snapshot = state.pause_session_inner()?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn resume_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, AppError> {
     let snapshot = state.resume_session_inner()?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
@@ -146,14 +147,14 @@ fn set_playback_stage(
     stage: PlaybackStage,
 ) -> Result<SessionSnapshot, AppError> {
     let snapshot = app_state.set_playback_stage_inner(stage)?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn reset_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, AppError> {
     let snapshot = state.reset_session_inner()?;
-    emit_snapshot(&app, &snapshot);
+    emit_snapshot(&app, &snapshot)?;
     Ok(snapshot)
 }
 
@@ -223,20 +224,16 @@ mod tests {
     }
 
     #[test]
-    fn get_audio_clip_serves_all_404_embedded_ogg_clips_via_ipc_response() -> Result<(), AppError> {
+    fn get_audio_clip_serves_all_404_embedded_ogg_clips_via_ipc_response() {
         use tauri::ipc::IpcResponse;
 
         for part in [AudioPart::Kami, AudioPart::Shimo] {
             let mut voice_blobs = Vec::with_capacity(EmbeddedVoiceId::ALL.len());
             for voice in EmbeddedVoiceId::ALL {
-                let resp = get_audio_clip(AudioClipTarget::Joka { voice, part })?;
-                let body = resp.body().map_err(|err| AppError::Internal {
-                    message: err.to_string(),
-                })?;
+                let resp = get_audio_clip(AudioClipTarget::Joka { voice, part }).unwrap();
+                let body = resp.body().unwrap();
                 let tauri::ipc::InvokeResponseBody::Raw(bytes) = body else {
-                    return Err(AppError::Internal {
-                        message: format!("expected raw binary IPC response for joka {voice:?}"),
-                    });
+                    panic!("expected raw binary IPC response for joka {voice:?}");
                 };
                 assert!(bytes.len() > 1000);
                 assert_eq!(&bytes[..4], b"OggS");
@@ -256,16 +253,11 @@ mod tests {
                         voice,
                         poem_id,
                         part,
-                    })?;
-                    let body = resp.body().map_err(|err| AppError::Internal {
-                        message: err.to_string(),
-                    })?;
+                    })
+                    .unwrap();
+                    let body = resp.body().unwrap();
                     let tauri::ipc::InvokeResponseBody::Raw(bytes) = body else {
-                        return Err(AppError::Internal {
-                            message: format!(
-                                "expected raw binary IPC response for poem {poem_id} {voice:?}"
-                            ),
-                        });
+                        panic!("expected raw binary IPC response for poem {poem_id} {voice:?}");
                     };
                     assert!(bytes.len() > 1000);
                     assert_eq!(&bytes[..4], b"OggS");
@@ -277,14 +269,12 @@ mod tests {
                 );
             }
         }
-        Ok(())
     }
 
     #[test]
-    fn app_state_runs_full_25_card_session_with_karafuda_stage_sync_and_voice_switch()
-    -> Result<(), AppError> {
+    fn app_state_runs_full_25_card_session_with_karafuda_stage_sync_and_voice_switch() {
         let state = AppState::default();
-        assert_eq!(state.snapshot()?.phase, SessionPhase::Idle);
+        assert_eq!(state.snapshot().unwrap().phase, SessionPhase::Idle);
 
         let mut settings = GameSettings {
             selected_colors: vec![Color::Blue],
@@ -294,8 +284,10 @@ mod tests {
                 preset: KarafudaPreset::Standard,
                 ratio_percent: 25,
                 max_count: None,
+                fixed_count: None,
                 reveal_role_immediately: true,
                 activate_below_remaining: Some(5),
+                allowed_colors: None,
             },
             speech: SpeechSettings {
                 backend: SpeechBackendKind::Embedded,
@@ -305,7 +297,7 @@ mod tests {
             },
         };
 
-        let start = state.start_session_inner(settings.clone())?;
+        let start = state.start_session_inner(settings.clone()).unwrap();
         assert_eq!(start.phase, SessionPhase::Joka);
         assert_eq!(start.settings.speech.voice, EmbeddedVoiceId::Metan);
         assert_eq!(start.progress.total_cards, 25);
@@ -313,45 +305,43 @@ mod tests {
         assert_eq!(start.progress.total_karafuda_cards, 5);
 
         settings.speech.voice = EmbeddedVoiceId::Zundamon;
-        let switched = state.update_settings_inner(settings)?;
+        let switched = state.update_settings_inner(settings).unwrap();
         assert_eq!(switched.settings.speech.voice, EmbeddedVoiceId::Zundamon);
 
         let mut seen_target = 0_u32;
         let mut seen_karafuda = 0_u32;
 
         for expected_seq in 1_u32..=25 {
-            let snap = state.next_card_inner()?;
+            let snap = state.next_card_inner().unwrap();
             assert_eq!(snap.phase, SessionPhase::Playing);
-            let card = snap
-                .current_card
-                .as_ref()
-                .ok_or_else(|| AppError::Internal {
-                    message: "expected current card".to_owned(),
-                })?;
+            let card = snap.current_card.as_ref().unwrap();
             assert_eq!(card.sequence_number, expected_seq);
             match card.role {
                 CardRole::Target => seen_target += 1,
                 CardRole::Karafuda => seen_karafuda += 1,
             }
-            let synced = state.set_playback_stage_inner(PlaybackStage::ReadingKami)?;
+            let synced = state
+                .set_playback_stage_inner(PlaybackStage::ReadingKami)
+                .unwrap();
             assert_eq!(synced.playback_stage, PlaybackStage::ReadingKami);
-            let completed = state.set_playback_stage_inner(PlaybackStage::Completed)?;
+            let completed = state
+                .set_playback_stage_inner(PlaybackStage::Completed)
+                .unwrap();
             assert_eq!(completed.playback_stage, PlaybackStage::Completed);
         }
 
         assert_eq!(seen_target, 20);
         assert_eq!(seen_karafuda, 5);
 
-        let finished = state.next_card_inner()?;
+        let finished = state.next_card_inner().unwrap();
         assert_eq!(finished.phase, SessionPhase::Finished);
         assert!(finished.current_card.is_none());
         assert_eq!(finished.history.len(), 25);
 
-        let reset = state.reset_session_inner()?;
+        let reset = state.reset_session_inner().unwrap();
         assert_eq!(reset.phase, SessionPhase::Idle);
         assert_eq!(reset.history, Vec::new());
         assert_eq!(reset.settings.speech.voice, EmbeddedVoiceId::Zundamon);
-        Ok(())
     }
 
     #[test]

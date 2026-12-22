@@ -1,0 +1,19 @@
+# Clippy configuration to prevent runtime panics and external side effects
+# in production code while keeping unit tests ergonomic.
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+
+disallowed-types = [
+    { path = "std::process::Command", reason = "External process spawning is prohibited in this offline standalone app." },
+    { path = "std::net::TcpStream", reason = "Network access is prohibited in this offline standalone app." },
+    { path = "std::net::TcpListener", reason = "Network listeners are prohibited in this offline standalone app." },
+    { path = "std::net::UdpSocket", reason = "Network access is prohibited in this offline standalone app." },
+]
+
+disallowed-methods = [
+    { path = "std::process::abort", reason = "Return Result/AppError instead of aborting the process." },
+    { path = "std::mem::forget", reason = "Leaking values bypasses Drop and hides resource bugs." },
+]

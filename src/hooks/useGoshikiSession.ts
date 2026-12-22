@@ -68,12 +68,18 @@ export function useGoshikiSession(
 
   const mountedRef = useRef(true);
   const settingsSyncSeqRef = useRef(0);
+  const actionSeqRef = useRef(0);
+  const stageSyncSeqRef = useRef(0);
+  const inFlightCountRef = useRef(0);
+  const isPreviewingRef = useRef(false);
   const draftSettingsRef = useRef<GameSettings>(draftSettings);
   const runtimeModeRef = useRef<RuntimeMode>(runtimeMode);
   const snapshotRef = useRef<SessionSnapshot | null>(snapshot);
   const mimeTypeRef = useRef<string>("audio/ogg");
   const sequencerRef = useRef<EmbeddedAudioSequencer | null>(null);
-  const autoAdvanceHandlerRef = useRef<() => void>(() => {});
+  const autoAdvanceHandlerRef = useRef<() => void>(() => {
+    // 初期マウント直後に nextCardEffect が上書きするまでの安全ノーオペ
+  });
 
   useEffect(() => {
     draftSettingsRef.current = draftSettings;
@@ -106,10 +112,17 @@ export function useGoshikiSession(
         }
         setLocalPlaybackStage(stage);
         if (runtimeModeRef.current === "connected") {
+          const stageSeq = stageSyncSeqRef.current + 1;
+          stageSyncSeqRef.current = stageSeq;
+          const actionAtEmit = actionSeqRef.current;
           void client
             .setPlaybackStage(stage)
             .then((updated) => {
-              if (mountedRef.current) {
+              if (
+                mountedRef.current &&
+                stageSeq === stageSyncSeqRef.current &&
+                actionAtEmit === actionSeqRef.current
+              ) {
                 setSnapshot(updated);
               }
             })
@@ -188,7 +201,8 @@ export function useGoshikiSession(
         sequencerRef.current?.updateSettings(initialSnapshot.settings.speech);
 
         const unlistenSession = await client.onSessionUpdated((nextSnap) => {
-          if (mountedRef.current) {
+          // コマンド実行中に到着した前コマンド由来イベントによる状態巻き戻りを防ぐ
+          if (mountedRef.current && inFlightCountRef.current === 0) {
             setSnapshot(nextSnap);
           }
         });
@@ -233,13 +247,22 @@ export function useGoshikiSession(
       }
       const seq = settingsSyncSeqRef.current + 1;
       settingsSyncSeqRef.current = seq;
+      const actionAtSend = actionSeqRef.current;
       try {
         const updated = await client.updateSettings(nextSettings);
-        if (mountedRef.current && seq === settingsSyncSeqRef.current) {
+        if (
+          mountedRef.current &&
+          seq === settingsSyncSeqRef.current &&
+          actionAtSend === actionSeqRef.current
+        ) {
           setSnapshot(updated);
         }
       } catch (caught: unknown) {
-        if (mountedRef.current && seq === settingsSyncSeqRef.current) {
+        if (
+          mountedRef.current &&
+          seq === settingsSyncSeqRef.current &&
+          actionAtSend === actionSeqRef.current
+        ) {
           setErrorMessage(extractErrorMessage(caught));
         }
       }
@@ -284,29 +307,34 @@ export function useGoshikiSession(
   const runSessionCommand = useCallback(
     async (
       action: () => Promise<SessionSnapshot>,
+      actionId: number,
     ): Promise<SessionSnapshot | null> => {
       if (runtimeModeRef.current !== "connected") {
-        setErrorMessage(
-          "Tauri デスクトップアプリ本体から起動すると、100首データと内蔵音声の読み上げを実行できます。",
-        );
+        if (actionId === actionSeqRef.current) {
+          setErrorMessage(
+            "Tauri デスクトップアプリ本体から起動すると、100首データと内蔵音声の読み上げを実行できます。",
+          );
+        }
         return null;
       }
+      inFlightCountRef.current += 1;
       setIsBusy(true);
       setErrorMessage(null);
       try {
         const nextSnapshot = await action();
-        if (mountedRef.current) {
+        if (mountedRef.current && actionId === actionSeqRef.current) {
           setSnapshot(nextSnapshot);
           return nextSnapshot;
         }
         return null;
       } catch (caught: unknown) {
-        if (mountedRef.current) {
+        if (mountedRef.current && actionId === actionSeqRef.current) {
           setErrorMessage(extractErrorMessage(caught));
         }
         return null;
       } finally {
-        if (mountedRef.current) {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (mountedRef.current && inFlightCountRef.current === 0) {
           setIsBusy(false);
         }
       }
@@ -325,13 +353,18 @@ export function useGoshikiSession(
     if (seq === null) {
       return;
     }
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
     seq.updateSettings(draftSettingsRef.current.speech);
+    isPreviewingRef.current = true;
     setIsPreviewingVoice(true);
     setErrorMessage(null);
     try {
       await seq.previewJokaKami();
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && actionId === actionSeqRef.current) {
+        isPreviewingRef.current = false;
         setIsPreviewingVoice(false);
       }
     }
@@ -343,17 +376,30 @@ export function useGoshikiSession(
       setErrorMessage("少なくとも1色を選択してください。");
       return;
     }
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
+    isPreviewingRef.current = false;
+    setIsPreviewingVoice(false);
     sequencerRef.current?.stop(false);
-    const nextSnap = await runSessionCommand(() => client.startSession(current));
-    if (nextSnap !== null) {
+    const nextSnap = await runSessionCommand(
+      () => client.startSession(current),
+      actionId,
+    );
+    if (nextSnap !== null && actionId === actionSeqRef.current) {
       startPlaybackForSnapshot(nextSnap, "full");
     }
   }, [client, runSessionCommand, startPlaybackForSnapshot]);
 
   const nextCard = useCallback(async (): Promise<void> => {
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
+    isPreviewingRef.current = false;
+    setIsPreviewingVoice(false);
     sequencerRef.current?.stop(false);
-    const nextSnap = await runSessionCommand(() => client.nextCard());
-    if (nextSnap !== null) {
+    const nextSnap = await runSessionCommand(() => client.nextCard(), actionId);
+    if (nextSnap !== null && actionId === actionSeqRef.current) {
       startPlaybackForSnapshot(nextSnap, "full");
     }
   }, [client, runSessionCommand, startPlaybackForSnapshot]);
@@ -371,13 +417,26 @@ export function useGoshikiSession(
         return;
       }
       if (snap.phase === "paused") {
-        const resumed = await runSessionCommand(() => client.resumeSession());
-        if (resumed !== null) {
+        actionSeqRef.current += 1;
+        const actionId = actionSeqRef.current;
+        stageSyncSeqRef.current += 1;
+        isPreviewingRef.current = false;
+        setIsPreviewingVoice(false);
+        sequencerRef.current?.stop(false);
+        const resumed = await runSessionCommand(
+          () => client.resumeSession(),
+          actionId,
+        );
+        if (resumed !== null && actionId === actionSeqRef.current) {
           startPlaybackForSnapshot(resumed, part);
         }
         return;
       }
       if (snap.phase === "joka" || snap.phase === "playing") {
+        actionSeqRef.current += 1;
+        stageSyncSeqRef.current += 1;
+        isPreviewingRef.current = false;
+        setIsPreviewingVoice(false);
         startPlaybackForSnapshot(snap, part);
       }
     },
@@ -388,6 +447,10 @@ export function useGoshikiSession(
     const snap = snapshotRef.current;
     const phase = snap?.phase ?? "idle";
     if (phase === "joka" && snap !== null) {
+      actionSeqRef.current += 1;
+      stageSyncSeqRef.current += 1;
+      isPreviewingRef.current = false;
+      setIsPreviewingVoice(false);
       startPlaybackForSnapshot(snap, "full");
       return;
     }
@@ -397,31 +460,65 @@ export function useGoshikiSession(
         setErrorMessage("序歌から開始するには、少なくとも1色を選択してください。");
         return;
       }
+      actionSeqRef.current += 1;
+      const actionId = actionSeqRef.current;
+      stageSyncSeqRef.current += 1;
+      isPreviewingRef.current = false;
+      setIsPreviewingVoice(false);
       sequencerRef.current?.stop(false);
-      const nextSnap = await runSessionCommand(() =>
-        client.startSession({
-          ...current,
-          includeJoka: true,
-        }),
+      const nextSnap = await runSessionCommand(
+        () =>
+          client.startSession({
+            ...current,
+            includeJoka: true,
+          }),
+        actionId,
       );
-      if (nextSnap !== null) {
+      if (nextSnap !== null && actionId === actionSeqRef.current) {
         startPlaybackForSnapshot(nextSnap, "full");
       }
     }
   }, [client, runSessionCommand, startPlaybackForSnapshot]);
 
   const pauseSession = useCallback(async (): Promise<void> => {
-    sequencerRef.current?.pause();
-    await runSessionCommand(() => client.pauseSession());
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
+    const wasPreviewing = isPreviewingRef.current;
+    isPreviewingRef.current = false;
+    setIsPreviewingVoice(false);
+    if (wasPreviewing) {
+      // 試し聞き中は序歌プレビューを破棄し、resume 時に本札再生へ戻す
+      sequencerRef.current?.stop(false);
+    } else {
+      sequencerRef.current?.pause();
+    }
+    const pausedSnap = await runSessionCommand(() => client.pauseSession(), actionId);
+    if (pausedSnap === null && actionId === actionSeqRef.current && !wasPreviewing) {
+      // pause IPC が失敗した場合に音声シーケンサだけ一時停止のまま固まらないよう復帰する
+      sequencerRef.current?.resume();
+    }
   }, [client, runSessionCommand]);
 
   const resumeSession = useCallback(async (): Promise<void> => {
-    const resumedSnap = await runSessionCommand(() => client.resumeSession());
-    if (resumedSnap === null) {
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
+    const wasPreviewing = isPreviewingRef.current;
+    isPreviewingRef.current = false;
+    setIsPreviewingVoice(false);
+    if (wasPreviewing) {
+      sequencerRef.current?.stop(false);
+    }
+    const resumedSnap = await runSessionCommand(
+      () => client.resumeSession(),
+      actionId,
+    );
+    if (resumedSnap === null || actionId !== actionSeqRef.current) {
       return;
     }
     const seq = sequencerRef.current;
-    if (seq !== null && seq.isCurrentlyPaused()) {
+    if (!wasPreviewing && seq !== null && seq.isCurrentlyPaused()) {
       seq.resume();
     } else {
       startPlaybackForSnapshot(resumedSnap, "full");
@@ -429,9 +526,16 @@ export function useGoshikiSession(
   }, [client, runSessionCommand, startPlaybackForSnapshot]);
 
   const stopSpeech = useCallback(async (): Promise<void> => {
-    sequencerRef.current?.stop(true);
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
+    isPreviewingRef.current = false;
+    setIsPreviewingVoice(false);
+    const isConnected = runtimeModeRef.current === "connected";
+    // 接続時は下段で setPlaybackStage("idle") を1回だけ送り二重送信を防ぐ
+    sequencerRef.current?.stop(!isConnected);
     setLocalPlaybackStage("idle");
-    if (runtimeModeRef.current === "connected") {
+    if (isConnected) {
       const snap = snapshotRef.current;
       if (
         snap !== null &&
@@ -439,15 +543,20 @@ export function useGoshikiSession(
           snap.phase === "playing" ||
           snap.phase === "paused")
       ) {
-        await runSessionCommand(() => client.setPlaybackStage("idle"));
+        await runSessionCommand(() => client.setPlaybackStage("idle"), actionId);
       }
     }
   }, [client, runSessionCommand]);
 
   const resetSession = useCallback(async (): Promise<void> => {
+    actionSeqRef.current += 1;
+    const actionId = actionSeqRef.current;
+    stageSyncSeqRef.current += 1;
+    isPreviewingRef.current = false;
+    setIsPreviewingVoice(false);
     sequencerRef.current?.stop(false);
     setLocalPlaybackStage("idle");
-    await runSessionCommand(() => client.resetSession());
+    await runSessionCommand(() => client.resetSession(), actionId);
   }, [client, runSessionCommand]);
 
   return {

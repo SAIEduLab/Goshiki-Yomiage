@@ -22,11 +22,20 @@ class FakeAudio implements PlayableAudio {
   public paused = false;
   public playCalls = 0;
   public pauseCalls = 0;
+  public loadCalls = 0;
+  public isPlaying = false;
+  public resolvePlay: (() => void) | null = null;
+  public rejectPlay: ((err: Error) => void) | null = null;
+  private readonly deferPlay: boolean;
 
   private readonly listeners: Record<"ended" | "error", Set<() => void>> = {
     ended: new Set(),
     error: new Set(),
   };
+
+  public constructor(deferPlay = false) {
+    this.deferPlay = deferPlay;
+  }
 
   public get src(): string {
     return this._src;
@@ -41,12 +50,29 @@ class FakeAudio implements PlayableAudio {
   public play(): Promise<void> {
     this.paused = false;
     this.playCalls += 1;
+    if (this.deferPlay) {
+      return new Promise<void>((resolve, reject) => {
+        this.resolvePlay = () => {
+          this.isPlaying = true;
+          resolve();
+        };
+        this.rejectPlay = (err: Error) => {
+          reject(err);
+        };
+      });
+    }
+    this.isPlaying = true;
     return Promise.resolve();
   }
 
   public pause(): void {
     this.paused = true;
+    this.isPlaying = false;
     this.pauseCalls += 1;
+  }
+
+  public load(): void {
+    this.loadCalls += 1;
   }
 
   public addEventListener(type: "ended" | "error", listener: () => void): void {
@@ -338,5 +364,158 @@ describe("EmbeddedAudioSequencer", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("読み上げ中に次の札を再生したとき、前の Audio を確実に pause/src解除/load し多重再生を防ぐ", async () => {
+    const audios: FakeAudio[] = [];
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+
+    const seq = new EmbeddedAudioSequencer(createDefaultSpeechSettings(), {
+      fetchClip: () => Promise.resolve(new ArrayBuffer(16)),
+      getMimeType: () => "audio/ogg",
+      onStageChange: vi.fn(),
+      onAutoAdvance: vi.fn(),
+      onError: vi.fn(),
+      createAudio: () => {
+        const a = new FakeAudio();
+        audios.push(a);
+        return a;
+      },
+      createObjectUrl: () => {
+        const url = `blob:overlap-${String(createdUrls.length + 1)}`;
+        createdUrls.push(url);
+        return url;
+      },
+      revokeObjectUrl: (url) => {
+        revokedUrls.push(url);
+      },
+    });
+
+    seq.playTarget({ kind: "poem", poemId: 1 }, "full");
+    await flushMicrotasks();
+
+    const firstAudio = audios[0];
+    expect(firstAudio?.isPlaying).toBe(true);
+    expect(firstAudio?.pauseCalls).toBe(0);
+
+    // 1枚目の読み上げ中に2枚目を開始
+    seq.playTarget({ kind: "poem", poemId: 2 }, "full");
+    await flushMicrotasks();
+
+    const secondAudio = audios[1];
+    expect(firstAudio?.paused).toBe(true);
+    expect(firstAudio?.isPlaying).toBe(false);
+    expect(firstAudio?.pauseCalls).toBe(1);
+    expect(firstAudio?.src).toBe("");
+    expect(firstAudio?.loadCalls).toBe(1);
+
+    expect(secondAudio?.isPlaying).toBe(true);
+    expect(revokedUrls).toEqual(["blob:overlap-1"]);
+
+    // 停止すると2枚目も確実に停止・解放される
+    seq.stop(true);
+    expect(secondAudio?.paused).toBe(true);
+    expect(secondAudio?.isPlaying).toBe(false);
+    expect(secondAudio?.src).toBe("");
+    expect(secondAudio?.loadCalls).toBe(1);
+    expect(revokedUrls).toEqual(createdUrls);
+    seq.dispose();
+  });
+
+  it("play() Promise が未解決のまま stop()/次札切替しても、後から解決した瞬間に即停止して多重再生しない", async () => {
+    const audios: FakeAudio[] = [];
+
+    const seq = new EmbeddedAudioSequencer(createDefaultSpeechSettings(), {
+      fetchClip: () => Promise.resolve(new ArrayBuffer(16)),
+      getMimeType: () => "audio/ogg",
+      onStageChange: vi.fn(),
+      onAutoAdvance: vi.fn(),
+      onError: vi.fn(),
+      createAudio: () => {
+        const a = new FakeAudio(true);
+        audios.push(a);
+        return a;
+      },
+      createObjectUrl: () => `blob:defer-${String(audios.length)}`,
+      revokeObjectUrl: vi.fn(),
+    });
+
+    seq.playTarget({ kind: "poem", poemId: 10 }, "kamiOnly");
+    await flushMicrotasks();
+    const first = audios[0];
+    expect(first?.playCalls).toBe(1);
+    expect(first?.resolvePlay).not.toBeNull();
+
+    // 1枚目の play() が解決する前に2枚目を開始
+    seq.playTarget({ kind: "poem", poemId: 11 }, "kamiOnly");
+    await flushMicrotasks();
+    const second = audios[1];
+    expect(first?.pauseCalls).toBe(1);
+    expect(first?.src).toBe("");
+
+    // 遅れて1枚目の play() が解決 → 即座に再停止される
+    first?.resolvePlay?.();
+    await flushMicrotasks();
+    expect(first?.isPlaying).toBe(false);
+    expect(first?.pauseCalls).toBe(2);
+    expect(first?.loadCalls).toBe(2);
+
+    // 2枚目は pause() 中に play() 解決 → src は保持され resume() 可能
+    seq.pause();
+    second?.resolvePlay?.();
+    await flushMicrotasks();
+    expect(second?.paused).toBe(true);
+    expect(second?.src).not.toBe("");
+    seq.resume();
+    expect(second?.paused).toBe(false);
+    expect(second?.playCalls).toBe(2);
+
+    seq.dispose();
+  });
+
+  it("pause() → 即 resume() 時に古い play() の AbortError が再開済み再生を中断しない", async () => {
+    const audios: FakeAudio[] = [];
+    const onError = vi.fn();
+
+    const seq = new EmbeddedAudioSequencer(createDefaultSpeechSettings(), {
+      fetchClip: () => Promise.resolve(new ArrayBuffer(16)),
+      getMimeType: () => "audio/ogg",
+      onStageChange: vi.fn(),
+      onAutoAdvance: vi.fn(),
+      onError,
+      createAudio: () => {
+        const a = new FakeAudio(true);
+        audios.push(a);
+        return a;
+      },
+      createObjectUrl: () => `blob:abort-${String(audios.length)}`,
+      revokeObjectUrl: vi.fn(),
+    });
+
+    seq.playTarget({ kind: "poem", poemId: 5 }, "kamiOnly");
+    await flushMicrotasks();
+    const audio = audios[0];
+    const firstReject = audio?.rejectPlay;
+    expect(firstReject).toBeDefined();
+
+    // 初回 play() 未解決のまま pause → 即 resume
+    seq.pause();
+    seq.resume();
+    const secondResolve = audio?.resolvePlay;
+
+    // 古い play() が AbortError で reject されても無視され、再開済み再生は維持される
+    firstReject?.(new Error("AbortError"));
+    await flushMicrotasks();
+    expect(onError).not.toHaveBeenCalled();
+    expect(audio?.paused).toBe(false);
+    expect(audio?.src).not.toBe("");
+
+    secondResolve?.();
+    await flushMicrotasks();
+    expect(audio?.isPlaying).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+
+    seq.dispose();
   });
 });

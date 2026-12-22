@@ -16,13 +16,33 @@ import {
 } from "./types";
 
 describe("contracts/types & ipc schemas (multi-voice embedded audio model)", () => {
-  it("validates default GameSettings with embedded voice 'metan' at 1.0x speed", () => {
+  it("validates default GameSettings with embedded voice 'metan' at 1.0x speed and includeJoka=false", () => {
     const defaults = createDefaultGameSettings();
+    expect(defaults.includeJoka).toBe(false);
+    expect(defaults.karafuda.fixedCount).toBeNull();
+    expect(defaults.karafuda.allowedColors).toBeNull();
     expect(defaults.speech.backend).toBe("embedded");
     expect(defaults.speech.voice).toBe("metan");
     expect(defaults.speech.playbackRate).toBe(PLAYBACK_RATE_DEFAULT);
     const parsed = GameSettingsSchema.safeParse(defaults);
     expect(parsed.success).toBe(true);
+  });
+
+  it("enforces KarafudaSettings.fixedCount and allowedColors bounds", () => {
+    const base = createDefaultGameSettings().karafuda;
+    expect(KarafudaSettingsSchema.safeParse({ ...base, fixedCount: 0 }).success).toBe(true);
+    expect(KarafudaSettingsSchema.safeParse({ ...base, fixedCount: 10 }).success).toBe(true);
+    expect(KarafudaSettingsSchema.safeParse({ ...base, fixedCount: 100 }).success).toBe(true);
+    expect(KarafudaSettingsSchema.safeParse({ ...base, fixedCount: -1 }).success).toBe(false);
+    expect(KarafudaSettingsSchema.safeParse({ ...base, fixedCount: 101 }).success).toBe(false);
+    expect(KarafudaSettingsSchema.safeParse({ ...base, fixedCount: 2.5 }).success).toBe(false);
+    expect(
+      KarafudaSettingsSchema.safeParse({ ...base, allowedColors: ["pink", "green"] }).success,
+    ).toBe(true);
+    expect(KarafudaSettingsSchema.safeParse({ ...base, allowedColors: [] }).success).toBe(true);
+    expect(
+      KarafudaSettingsSchema.safeParse({ ...base, allowedColors: ["purple"] }).success,
+    ).toBe(false);
   });
 
   it("allows only 'embedded' and 'off' as SpeechBackendKind", () => {

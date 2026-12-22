@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-and-integrity:
+    name: Frontend / Integrity / Audio Verify
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm.cmd ci
+
+      - name: TypeScript typecheck (app + node configs)
+        shell: pwsh
+        run: |
+          npx.cmd tsc --noEmit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx.cmd tsc -p tsconfig.node.json --noEmit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: ESLint strict check (zero warnings)
+        run: npm.cmd run lint
+
+      - name: Unit & UI integration tests (Vitest)
+        run: npm.cmd test
+
+      - name: Production frontend build
+        run: npm.cmd run build
+
+      - name: Repository integrity, contract sync, anti-shortcut & privacy audit
+        run: node scripts/verify-repo-integrity.mjs --scan-git-history
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Ensure ffmpeg / ffprobe is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue) -or -not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffprobe -version | Select-Object -First 1
+
+      - name: Verify all 404 embedded audio clips
+        run: python scripts/bake-audio.py --verify-only
+
+  rust-and-portable-build:
+    name: Rust Lint / Tests / Portable EXE Build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm.cmd ci
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Rust format check
+        working-directory: src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Rust cargo check (all targets)
+        working-directory: src-tauri
+        run: cargo check --all-targets --locked
+
+      - name: Rust clippy strict check (deny warnings)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Rust unit & integration tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: Build portable Windows EXE
+        run: npm.cmd run tauri:build:portable
+
+      - name: Verify portable EXE size and 404 OpusHead clips
+        run: node scripts/verify-repo-integrity.mjs --verify-exe
+
+      - name: Upload portable EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: goshiki-hyakunin-isshu-portable-exe
+          path: release/五色百人一首_詠み人.exe
+          retention-days: 7

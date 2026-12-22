@@ -26,6 +26,7 @@ export interface ControlBarProps {
   readonly playbackRate: number;
   readonly audioMeta: EmbeddedAudioMeta | null;
   readonly isBusy: boolean;
+  readonly isPreviewingVoice: boolean;
   readonly onChangeVoice: (voice: EmbeddedVoiceId) => void;
   readonly onChangePlaybackRate: (nextRate: number) => void;
   readonly onPrimaryAction: () => Promise<void>;
@@ -67,6 +68,7 @@ export function ControlBar({
   playbackRate,
   audioMeta,
   isBusy,
+  isPreviewingVoice,
   onChangeVoice,
   onChangePlaybackRate,
   onPrimaryAction,
@@ -86,7 +88,8 @@ export function ControlBar({
     phase === "joka" ||
     phase === "playing" ||
     phase === "paused" ||
-    playbackStage !== "idle";
+    playbackStage !== "idle" ||
+    isPreviewingVoice;
   const canReadJoka =
     phase === "joka" ||
     ((phase === "idle" || phase === "finished") && !isZeroColors);

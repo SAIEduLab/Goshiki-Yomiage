@@ -126,8 +126,10 @@ export const KarafudaSettingsSchema = z.object({
   preset: KarafudaPresetSchema,
   ratioPercent: z.number().int().min(0).max(100),
   maxCount: z.number().int().min(0).max(100).nullable(),
+  fixedCount: z.number().int().min(0).max(100).nullable(),
   revealRoleImmediately: z.boolean(),
   activateBelowRemaining: z.number().int().min(2).max(100).nullable(),
+  allowedColors: z.array(ColorSchema).nullable(),
 });
 export type KarafudaSettings = z.infer<typeof KarafudaSettingsSchema>;
 
@@ -256,15 +258,17 @@ export function createDefaultKarafudaSettings(): KarafudaSettings {
     preset: "none",
     ratioPercent: 0,
     maxCount: null,
+    fixedCount: null,
     revealRoleImmediately: true,
     activateBelowRemaining: null,
+    allowedColors: null,
   };
 }
 
 export function createDefaultGameSettings(): GameSettings {
   return {
     selectedColors: ["blue"],
-    includeJoka: true,
+    includeJoka: false,
     karafuda: createDefaultKarafudaSettings(),
     speech: createDefaultSpeechSettings(),
   };

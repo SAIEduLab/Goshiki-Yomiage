@@ -8,14 +8,16 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
-    "test": "vitest run",
+    "lint": "eslint . --max-warnings=0",
+    "test": "vitest run --passWithNoTests=false",
     "test:watch": "vitest",
+    "check:integrity": "node scripts/verify-repo-integrity.mjs",
+    "check:integrity:exe": "node scripts/verify-repo-integrity.mjs --verify-exe",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "copy:portable": "node -e \"const fs=require('fs'),p=require('path');const src=p.join('src-tauri','target','release','goshiki-hyakunin-isshu.exe');const dstDir='release';const dst=p.join(dstDir,'\\u4e94\\u8272\\u767e\\u4eba\\u4e00\\u9996_\\u8a60\\u307f\\u4eba.exe');fs.mkdirSync(dstDir,{recursive:true});fs.copyFileSync(src,dst);console.log('Portable exe copied to:',dst,'('+fs.statSync(dst).size+' bytes)');\"",
-    "tauri:build:portable": "tauri build --no-bundle && npm.cmd run copy:portable"
+    "tauri:build:portable": "tauri build --no-bundle -- --locked && npm.cmd run copy:portable"
   },
   "dependencies": {
     "@tauri-apps/api": ">=2.13.0",

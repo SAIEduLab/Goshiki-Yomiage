@@ -18,6 +18,7 @@ import {
 import {
   isEditableTarget,
   isInteractiveForSpaceKey,
+  normalizeKarafudaAllowedColors,
 } from "./utils/gameHelpers";
 import { type GoshikiIpcClient, ipc } from "./utils/ipcClient";
 
@@ -84,7 +85,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
       }
 
       if (event.code === "Space") {
-        if (isInteractiveForSpaceKey(event.target)) {
+        if (isInteractiveForSpaceKey(event.target) || session.isBusy) {
           return;
         }
         event.preventDefault();
@@ -98,7 +99,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
 
       const lower = event.key.toLowerCase();
       if (lower === "p") {
-        if (phase === "playing" || phase === "paused") {
+        if (!session.isBusy && (phase === "playing" || phase === "paused")) {
           event.preventDefault();
           void handleTogglePause();
         }
@@ -107,16 +108,18 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
           phase === "joka" ||
           phase === "playing" ||
           phase === "paused" ||
-          playbackStage !== "idle"
+          playbackStage !== "idle" ||
+          session.isPreviewingVoice
         ) {
           event.preventDefault();
           void session.stopSpeech();
         }
       } else if (lower === "j") {
         if (
-          phase === "joka" ||
-          ((phase === "idle" || phase === "finished") &&
-            session.draftSettings.selectedColors.length > 0)
+          !session.isBusy &&
+          (phase === "joka" ||
+            ((phase === "idle" || phase === "finished") &&
+              session.draftSettings.selectedColors.length > 0))
         ) {
           event.preventDefault();
           void session.readJoka();
@@ -144,6 +147,13 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
     session.updateDraftSettings((prev) => ({
       ...prev,
       selectedColors: nextColors,
+      karafuda: {
+        ...prev.karafuda,
+        allowedColors: normalizeKarafudaAllowedColors(
+          prev.karafuda.allowedColors,
+          nextColors,
+        ),
+      },
     }));
   };
 
@@ -381,6 +391,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
             playbackRate={session.draftSettings.speech.playbackRate}
             audioMeta={audioMeta}
             isBusy={session.isBusy}
+            isPreviewingVoice={session.isPreviewingVoice}
             onChangeVoice={handleChangeVoice}
             onChangePlaybackRate={handleChangePlaybackRate}
             onPrimaryAction={handlePrimaryAction}

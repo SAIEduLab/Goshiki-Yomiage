@@ -24,6 +24,7 @@ export interface PlayableAudio {
   preservesPitch: boolean;
   play(): Promise<void>;
   pause(): void;
+  load?(): void;
   addEventListener(type: "ended" | "error", listener: () => void): void;
   removeEventListener(type: "ended" | "error", listener: () => void): void;
 }
@@ -79,8 +80,10 @@ export class EmbeddedAudioSequencer {
 
   private settings: SpeechSettings;
   private generation = 0;
+  private playAttemptSeq = 0;
   private isPaused = false;
   private currentStage: PlaybackStage = "idle";
+  private pendingStageBeforePause: PlaybackStage | null = null;
 
   private activeAudio: PlayableAudio | null = null;
   private activeAudioCleanup: (() => void) | null = null;
@@ -139,7 +142,9 @@ export class EmbeddedAudioSequencer {
    */
   public stop(emitIdle = false): void {
     this.generation += 1;
+    this.playAttemptSeq += 1;
     this.isPaused = false;
+    this.pendingStageBeforePause = null;
     this.releasePauseWaiters();
     this.clearActiveTimer();
     this.teardownActiveAudio();
@@ -158,6 +163,7 @@ export class EmbeddedAudioSequencer {
       return;
     }
     this.isPaused = true;
+    this.playAttemptSeq += 1;
     if (this.activeAudio !== null) {
       this.activeAudio.pause();
     }
@@ -171,19 +177,30 @@ export class EmbeddedAudioSequencer {
       return false;
     }
     this.isPaused = false;
+    if (this.pendingStageBeforePause !== null) {
+      this.currentStage = this.pendingStageBeforePause;
+      this.pendingStageBeforePause = null;
+    }
     this.deps.onStageChange(this.currentStage);
 
-    if (this.activeAudio !== null) {
+    const audio = this.activeAudio;
+    const gen = this.generation;
+    if (audio !== null) {
       const rate = clampPlaybackRate(this.settings.playbackRate);
-      this.activeAudio.preservesPitch = true;
-      this.activeAudio.defaultPlaybackRate = rate;
-      this.activeAudio.playbackRate = rate;
-      this.activeAudio.volume = clampVolume(this.settings.volume);
-      void this.activeAudio.play().catch((err: unknown) => {
-        if (!this.isPaused) {
+      audio.preservesPitch = true;
+      audio.defaultPlaybackRate = rate;
+      audio.playbackRate = rate;
+      audio.volume = clampVolume(this.settings.volume);
+      this.invokePlayAttempt(
+        audio,
+        gen,
+        () => {
+          // resume 時のエラーは onError へ通知（次の playAttempt や stop/pause 後は無視）
+        },
+        (err: unknown) => {
           this.deps.onError(err);
-        }
-      });
+        },
+      );
     }
     this.releasePauseWaiters();
     return true;
@@ -244,13 +261,20 @@ export class EmbeddedAudioSequencer {
             this.settings.nextCardPauseMs,
             gen,
           );
-          if (waited && gen === this.generation && this.isAutoAdvanceEnabled()) {
+          if (
+            waited &&
+            gen === this.generation &&
+            !this.isCurrentlyPaused() &&
+            this.isAutoAdvanceEnabled()
+          ) {
             this.deps.onAutoAdvance();
           }
         }
         return;
       }
 
+      // 1首の読み上げ中は話者を固定し、上下句で別話者が混ざるのを防ぐ
+      const voice = this.settings.voice;
       const needKami = part === "full" || part === "kamiOnly";
       const needShimo = part === "full" || part === "shimoOnly";
 
@@ -260,7 +284,7 @@ export class EmbeddedAudioSequencer {
       try {
         if (needKami) {
           const kamiBytes = await this.deps.fetchClip(
-            toClipTarget(target, this.settings.voice, "kami"),
+            toClipTarget(target, voice, "kami"),
           );
           if (gen !== this.generation) {
             return;
@@ -288,7 +312,7 @@ export class EmbeddedAudioSequencer {
 
         if (needShimo) {
           const shimoBytes = await this.deps.fetchClip(
-            toClipTarget(target, this.settings.voice, "shimo"),
+            toClipTarget(target, voice, "shimo"),
           );
           if (gen !== this.generation) {
             return;
@@ -331,6 +355,7 @@ export class EmbeddedAudioSequencer {
           if (
             nextWaitOk &&
             gen === this.generation &&
+            !this.isCurrentlyPaused() &&
             this.isAutoAdvanceEnabled()
           ) {
             this.deps.onAutoAdvance();
@@ -356,8 +381,68 @@ export class EmbeddedAudioSequencer {
     if (gen !== this.generation) {
       return;
     }
+    if (this.isPaused && stage !== "idle") {
+      // fetchClip 待機中の一時停止時はバックエンドの Paused 状態と衝突しないよう通知を保留
+      this.pendingStageBeforePause = stage;
+      this.currentStage = stage;
+      return;
+    }
+    this.pendingStageBeforePause = null;
     this.currentStage = stage;
     this.deps.onStageChange(stage);
+  }
+
+  private invokePlayAttempt(
+    audio: PlayableAudio,
+    gen: number,
+    onStale: () => void,
+    onFailure: (err: unknown) => void,
+  ): void {
+    this.playAttemptSeq += 1;
+    const attemptId = this.playAttemptSeq;
+
+    let playPromise: Promise<void>;
+    try {
+      playPromise = audio.play();
+    } catch (syncErr: unknown) {
+      if (
+        gen !== this.generation ||
+        this.activeAudio !== audio ||
+        attemptId !== this.playAttemptSeq
+      ) {
+        onStale();
+      } else if (!this.isPaused) {
+        onFailure(syncErr);
+      }
+      return;
+    }
+
+    void playPromise
+      .then(() => {
+        // stop() や次札切替の後に未解決 play() が後から完了するケースを即座に抑止する。
+        if (gen !== this.generation || this.activeAudio !== audio) {
+          audio.pause();
+          audio.src = "";
+          audio.load?.();
+        } else if (attemptId !== this.playAttemptSeq) {
+          if (this.isPaused) {
+            audio.pause();
+          }
+        } else if (this.isPaused) {
+          audio.pause();
+        }
+      })
+      .catch((playErr: unknown) => {
+        // pause()→即resume() や連打時の古い AbortError で最新再生を落とさない。
+        if (attemptId !== this.playAttemptSeq) {
+          return;
+        }
+        if (gen !== this.generation || this.activeAudio !== audio) {
+          onStale();
+        } else if (!this.isPaused) {
+          onFailure(playErr);
+        }
+      });
   }
 
   private createTrackedUrl(bytes: ArrayBuffer): string {
@@ -382,15 +467,18 @@ export class EmbeddedAudioSequencer {
   }
 
   private teardownActiveAudio(): void {
-    if (this.activeAudioCleanup !== null) {
-      const cleanup = this.activeAudioCleanup;
-      this.activeAudioCleanup = null;
+    const audio = this.activeAudio;
+    const cleanup = this.activeAudioCleanup;
+    this.activeAudio = null;
+    this.activeAudioCleanup = null;
+    // 先にリスナ解除＆待機Promise解決を行うことで、srcリセット時のerror発火を抑止する。
+    if (cleanup !== null) {
       cleanup();
     }
-    if (this.activeAudio !== null) {
-      this.activeAudio.pause();
-      this.activeAudio.src = "";
-      this.activeAudio = null;
+    if (audio !== null) {
+      audio.pause();
+      audio.src = "";
+      audio.load?.();
     }
   }
 
@@ -440,6 +528,9 @@ export class EmbeddedAudioSequencer {
           this.activeAudio = null;
           this.activeAudioCleanup = null;
         }
+        audio.pause();
+        audio.src = "";
+        audio.load?.();
         reject(err instanceof Error ? err : new Error("音声再生に失敗しました。"));
       };
 
@@ -467,13 +558,16 @@ export class EmbeddedAudioSequencer {
         return;
       }
 
-      void audio.play().catch((playErr: unknown) => {
-        if (gen !== this.generation) {
+      this.invokePlayAttempt(
+        audio,
+        gen,
+        () => {
           finish(false);
-        } else if (!this.isPaused) {
+        },
+        (playErr: unknown) => {
           fail(playErr);
-        }
-      });
+        },
+      );
     });
   }
 
@@ -511,6 +605,7 @@ export class EmbeddedAudioSequencer {
   }
 
   private async cancellableSleep(durationMs: number, gen: number): Promise<boolean> {
+    this.clearActiveTimer();
     let remaining = Math.max(0, durationMs);
     if (remaining === 0) {
       await this.waitUntilResumed(gen);

@@ -7,18 +7,24 @@ import {
   createDefaultKarafudaSettings,
 } from "../contracts/types";
 import {
+  clampKarafudaCount,
   computeColorSessionStats,
   describeKarafudaActivation,
   describePlaybackStage,
   estimateDeckCounts,
+  formatKarafudaColorsSummary,
   formatMsDuration,
   formatPlaybackRate,
   formatSessionPhase,
   formatSpeechBackend,
   getLiveKarafudaGateStatus,
+  getUnselectedColors,
+  normalizeKarafudaAllowedColors,
   normalizeSelectedColors,
+  parseKarafudaCountInput,
   parseKarafudaThresholdInput,
   parseOptionalCapInput,
+  resolveKarafudaPoolColors,
 } from "../utils/gameHelpers";
 
 const DEFAULT_COUNTS: readonly ColorCount[] = COLOR_VALUES.map((color) => ({
@@ -234,5 +240,54 @@ describe("gameHelpers", () => {
     expect(parseOptionalCapInput("150")).toBe(100);
     expect(parseOptionalCapInput("10")).toBe(10);
     expect(parseOptionalCapInput("")).toBeNull();
+  });
+
+  it("空札の色指定（allowedColors）・重複自動除外・直接枚数指定（fixedCount）を正確に処理する", () => {
+    expect(getUnselectedColors(["blue", "orange"])).toEqual(["pink", "yellow", "green"]);
+    expect(normalizeKarafudaAllowedColors(null, ["blue"])).toBeNull();
+    expect(
+      normalizeKarafudaAllowedColors(["orange", "blue", "pink", "pink"], ["blue"]),
+    ).toEqual(["pink", "orange"]);
+    expect(resolveKarafudaPoolColors(["blue"], ["blue", "green"])).toEqual(["green"]);
+    expect(formatKarafudaColorsSummary(["blue"], null)).toBe("未選択色すべて");
+    expect(formatKarafudaColorsSummary(["blue"], ["pink", "green"])).toBe("ピンク・緑");
+    expect(formatKarafudaColorsSummary(["blue"], [])).toBe("未選択");
+
+    const customColorAndFixed: KarafudaSettings = {
+      ...createDefaultKarafudaSettings(),
+      enabled: true,
+      preset: "none",
+      ratioPercent: 0,
+      fixedCount: 12,
+      allowedColors: ["pink"],
+    };
+    const est = estimateDeckCounts(["blue"], customColorAndFixed, DEFAULT_COUNTS);
+    expect(est.targetCount).toBe(20);
+    expect(est.karafudaPoolColors).toEqual(["pink"]);
+    expect(est.karafudaPoolCount).toBe(20);
+    expect(est.estimatedKarafudaCount).toBe(12);
+    expect(est.totalEstimatedCount).toBe(32);
+
+    // 候補プール上限（20枚）を超える直接指定（35枚）は20枚へ丸める
+    const overPool = estimateDeckCounts(
+      ["blue"],
+      { ...customColorAndFixed, fixedCount: 35 },
+      DEFAULT_COUNTS,
+    );
+    expect(overPool.estimatedKarafudaCount).toBe(20);
+
+    // 空配列指定時は0枚
+    const emptyPool = estimateDeckCounts(
+      ["blue"],
+      { ...customColorAndFixed, allowedColors: [] },
+      DEFAULT_COUNTS,
+    );
+    expect(emptyPool.karafudaPoolCount).toBe(0);
+    expect(emptyPool.estimatedKarafudaCount).toBe(0);
+
+    expect(clampKarafudaCount(-5)).toBe(0);
+    expect(clampKarafudaCount(150)).toBe(100);
+    expect(parseKarafudaCountInput("14")).toBe(14);
+    expect(parseKarafudaCountInput("abc")).toBeNull();
   });
 });

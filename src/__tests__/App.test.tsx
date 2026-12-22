@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import {
@@ -268,11 +268,15 @@ afterEach(() => {
 });
 
 describe("五色百人一首 詠み人 UI 統合テスト", () => {
-  it("新タイトル・フッタークレジット・0色ガード・全5色時の空札自動無効を表示する", async () => {
+  it("新タイトル・序歌デフォルトOFF・フッタークレジット・0色ガード・全5色時の空札自動無効を表示する", async () => {
     const mock = createMockIpc();
     render(<App ipcClient={mock.client} />);
 
     expect(screen.getByRole("heading", { name: "五色百人一首 詠み人" })).toBeTruthy();
+
+    // 序歌（難波津）から詠む はデフォルト OFF
+    const jokaCheckbox = screen.getByLabelText(/序歌（難波津）から詠む/);
+    expect(jokaCheckbox instanceof HTMLInputElement && !jokaCheckbox.checked).toBe(true);
 
     // フッターに2話者クレジットが表示される
     const footerCredit = await screen.findByTestId("voicevox-credit-footer");
@@ -321,8 +325,10 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
         preset: "standard",
         ratioPercent: 25,
         maxCount: null,
+        fixedCount: null,
         revealRoleImmediately: true,
         activateBelowRemaining: null,
+        allowedColors: null,
       },
     };
 
@@ -526,13 +532,21 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
 
     // キーボードショートカット: Space (次の札), P (一時停止), S (停止), H (画面保護)
     fireEvent.keyDown(window, { code: "Space", key: " " });
+    await waitFor(() => {
+      expect(mock.spies.nextCard).toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: /一時停止/ }).hasAttribute("disabled"),
+      ).toBe(false);
+    });
+    // nextCard 完了後に P (一時停止) が効く
     fireEvent.keyDown(window, { key: "p" });
+    await waitFor(() => {
+      expect(mock.spies.pauseSession).toHaveBeenCalled();
+    });
     fireEvent.keyDown(window, { key: "s" });
     fireEvent.keyDown(window, { key: "h" });
 
     await waitFor(() => {
-      expect(mock.spies.nextCard).toHaveBeenCalled();
-      expect(mock.spies.pauseSession).toHaveBeenCalled();
       expect(mock.spies.setPlaybackStage).toHaveBeenCalledWith("idle");
     });
     expect(screen.getByTestId("privacy-curtain")).toBeTruthy();
@@ -548,8 +562,10 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
         preset: "standard",
         ratioPercent: 25,
         maxCount: null,
+        fixedCount: null,
         revealRoleImmediately: false,
         activateBelowRemaining: null,
+        allowedColors: null,
       },
       speech: {
         ...createDefaultGameSettings().speech,
@@ -632,8 +648,10 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
             preset: "standard",
             ratioPercent: 25,
             maxCount: null,
+            fixedCount: null,
             revealRoleImmediately: true,
             activateBelowRemaining: 8,
+            allowedColors: null,
           },
         },
         currentCard: {
@@ -666,5 +684,151 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
     const preview = screen.getByTestId("karafuda-threshold-preview");
     expect(preview.textContent).toContain("序盤 16枚は本札のみ");
     expect(preview.textContent).toContain("残り 5枚を切った");
+  });
+
+  it("空札の色指定（重複自動除外）と枚数直接指定（fixedCount）をUIから操作できる", async () => {
+    const mock = createMockIpc(
+      makeSnapshot({
+        phase: "idle",
+        settings: {
+          ...createDefaultGameSettings(),
+          selectedColors: ["blue"],
+          karafuda: {
+            enabled: true,
+            preset: "standard",
+            ratioPercent: 25,
+            maxCount: null,
+            fixedCount: null,
+            revealRoleImmediately: true,
+            activateBelowRemaining: null,
+            allowedColors: null,
+          },
+        },
+      }),
+    );
+
+    render(<App ipcClient={mock.client} />);
+    await waitFor(() => {
+      expect(mock.spies.onSessionUpdated).toHaveBeenCalled();
+    });
+
+    // 色を指定モードへ切替 → 初期状態で未選択4色（ピンク・黄・緑・オレンジ）
+    fireEvent.click(screen.getByRole("radio", { name: "色を指定" }));
+    expect(screen.getByTestId("karafuda-color-summary").textContent).toBe(
+      "ピンク・黄・緑・オレンジ",
+    );
+
+    // 解除 → 緑のみ選択
+    fireEvent.click(screen.getByRole("button", { name: "解除" }));
+    expect(screen.getByTestId("karafuda-color-summary").textContent).toBe("未選択");
+    const colorPicker = screen.getByTestId("karafuda-color-picker");
+    const greenLabel = Array.from(colorPicker.querySelectorAll("label")).find((el) =>
+      el.textContent.includes("緑"),
+    );
+    expect(greenLabel).toBeDefined();
+    if (greenLabel !== undefined) {
+      fireEvent.click(greenLabel);
+    }
+    expect(screen.getByTestId("karafuda-color-summary").textContent).toBe("緑");
+
+    // 枚数指定モードへ切替 → プリセット「3枚」＋数値入力「14」
+    fireEvent.click(screen.getByRole("radio", { name: "枚数指定" }));
+    fireEvent.click(screen.getByRole("button", { name: "3枚" }));
+    expect(screen.getByTestId("karafuda-fixed-count-value").textContent).toBe("3枚");
+    fireEvent.change(screen.getByLabelText("空札の枚数（数値入力）"), {
+      target: { value: "14" },
+    });
+    expect(screen.getByTestId("karafuda-fixed-count-value").textContent).toBe("14枚");
+
+    // 本札側に「緑」を追加すると、空札の色指定から「緑」が自動で外れる
+    const colorGroup = screen.getByRole("group", { name: "五色選択" });
+    const mainGreenLabel = Array.from(colorGroup.querySelectorAll("label")).find((el) =>
+      el.textContent.includes("緑"),
+    );
+    expect(mainGreenLabel).toBeDefined();
+    if (mainGreenLabel !== undefined) {
+      fireEvent.click(mainGreenLabel);
+    }
+    expect(screen.getByTestId("karafuda-color-summary").textContent).toBe("未選択");
+    await waitFor(() => {
+      const lastCall =
+        mock.spies.updateSettings.mock.calls[
+          mock.spies.updateSettings.mock.calls.length - 1
+        ];
+      expect(lastCall?.[0].karafuda.allowedColors).toEqual([]);
+      expect(lastCall?.[0].karafuda.fixedCount).toBe(14);
+    });
+  });
+
+  it("nextCard の非同期応答が後から戻っても停止（stopSpeech）後に多重・誤再生しない", async () => {
+    const deferred: { resolve: ((snap: SessionSnapshot) => void) | null } = {
+      resolve: null,
+    };
+    const audios: StubAudio[] = [];
+
+    const firstCard: DrawnCard = {
+      sequenceNumber: 1,
+      poem: POEM_TARGET,
+      role: "target",
+      dynamicKimariji: "あきの",
+    };
+    const secondCard: DrawnCard = {
+      sequenceNumber: 2,
+      poem: POEM_KARAFUDA,
+      role: "karafuda",
+      dynamicKimariji: "ち",
+    };
+
+    const mock = createMockIpc(
+      makeSnapshot({
+        phase: "playing",
+        playbackStage: "readingKami",
+        currentCard: firstCard,
+      }),
+    );
+    mock.spies.nextCard.mockImplementation(
+      () =>
+        new Promise<SessionSnapshot>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+
+    render(
+      <App
+        ipcClient={mock.client}
+        audioOptions={{
+          createAudio: () => {
+            const a = new StubAudio();
+            audios.push(a);
+            return a;
+          },
+          createObjectUrl: () => `blob:race-${String(audios.length)}`,
+          revokeObjectUrl: vi.fn(),
+        }}
+      />,
+    );
+    await screen.findByTestId("reading-card");
+
+    // 次の札を押して応答待ちの間にキーボード S で停止する
+    fireEvent.click(screen.getByRole("button", { name: /次の札へ/ }));
+    fireEvent.keyDown(window, { key: "s" });
+
+    // 古い nextCard 応答が遅れて解決しても、音声再生は開始されず表示札も1枚目のまま
+    await act(async () => {
+      deferred.resolve?.(
+        makeSnapshot({
+          phase: "playing",
+          playbackStage: "idle",
+          currentCard: secondCard,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mock.spies.setPlaybackStage).toHaveBeenCalledWith("idle");
+    expect(mock.spies.getAudioClip).not.toHaveBeenCalled();
+    expect(audios.length).toBe(0);
+    expect(screen.getByText(/第 1 番/)).toBeTruthy();
   });
 });

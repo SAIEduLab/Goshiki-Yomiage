@@ -322,14 +322,18 @@ impl KarafudaPreset {
 pub struct KarafudaSettings {
     pub enabled: bool,
     pub preset: KarafudaPreset,
-    /// ターゲット札枚数に対する空札割合（0..=100）
+    /// ターゲット札枚数に対する空札割合（0..=100、`fixed_count` が `None` のときに有効）
     pub ratio_percent: u8,
-    /// 空札の最大枚数上限（None はプール上限まで）
+    /// 空札の最大枚数上限（None はプール上限まで、`fixed_count` が `None` のときに有効）
     pub max_count: Option<u8>,
+    /// 空札の直接枚数指定（None: 割合モード / Some(N) [0..=100]: プール上限までちょうどN枚混入）
+    pub fixed_count: Option<u8>,
     /// 読み上げ中から空札バッジを即座に表示するか
     pub reveal_role_immediately: bool,
     /// 空札の混入開始しきい値（None: 最初から混入 / Some(N) [2..=100]: 残り本札がN枚を切ってから［残りN-1枚以下］混入開始）
     pub activate_below_remaining: Option<u32>,
+    /// 空札候補として許可する色（None: 自動［未選択色すべて］ / Some(colors): 指定色のみ［本札色と重複する色は除外］）
+    pub allowed_colors: Option<Vec<Color>>,
 }
 
 impl Default for KarafudaSettings {
@@ -339,8 +343,10 @@ impl Default for KarafudaSettings {
             preset: KarafudaPreset::None,
             ratio_percent: 0,
             max_count: None,
+            fixed_count: None,
             reveal_role_immediately: true,
             activate_below_remaining: None,
+            allowed_colors: None,
         }
     }
 }
@@ -409,7 +415,7 @@ impl Default for GameSettings {
     fn default() -> Self {
         Self {
             selected_colors: vec![Color::Blue],
-            include_joka: true,
+            include_joka: false,
             karafuda: KarafudaSettings::default(),
             speech: SpeechSettings::default(),
         }
@@ -433,6 +439,14 @@ impl GameSettings {
         {
             return Err(AppError::InvalidSettings {
                 field: "karafuda.maxCount".to_owned(),
+                message: "0〜100 の範囲で指定してください".to_owned(),
+            });
+        }
+        if let Some(fixed_count) = self.karafuda.fixed_count
+            && fixed_count > 100
+        {
+            return Err(AppError::InvalidSettings {
+                field: "karafuda.fixedCount".to_owned(),
                 message: "0〜100 の範囲で指定してください".to_owned(),
             });
         }
@@ -586,6 +600,7 @@ mod tests {
     fn default_game_settings_are_valid() {
         let settings = GameSettings::default();
         assert!(settings.validate().is_ok());
+        assert!(!settings.include_joka);
         assert_eq!(settings.speech.backend, SpeechBackendKind::Embedded);
         assert_eq!(settings.speech.voice, EmbeddedVoiceId::Metan);
         assert!((settings.speech.playback_rate - 1.0).abs() < f64::EPSILON);
@@ -601,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn activate_below_remaining_bounds_are_validated() -> Result<(), serde_json::Error> {
+    fn activate_below_remaining_bounds_are_validated() {
         let mut settings = GameSettings::default();
         assert_eq!(settings.karafuda.activate_below_remaining, None);
         assert!(settings.validate().is_ok());
@@ -621,9 +636,33 @@ mod tests {
         }
 
         settings.karafuda.activate_below_remaining = Some(5);
-        let json = serde_json::to_value(&settings.karafuda)?;
+        settings.karafuda.fixed_count = Some(7);
+        settings.karafuda.allowed_colors = Some(vec![Color::Pink, Color::Green]);
+        let json = serde_json::to_value(&settings.karafuda).unwrap();
         assert_eq!(json["activateBelowRemaining"], 5);
-        Ok(())
+        assert_eq!(json["fixedCount"], 7);
+        assert_eq!(json["allowedColors"], serde_json::json!(["pink", "green"]));
+    }
+
+    #[test]
+    fn karafuda_fixed_count_and_allowed_colors_validate_and_serialize() {
+        let mut settings = GameSettings::default();
+        assert_eq!(settings.karafuda.fixed_count, None);
+        assert_eq!(settings.karafuda.allowed_colors, None);
+        for valid in [0_u8, 1, 10, 80, 100] {
+            settings.karafuda.fixed_count = Some(valid);
+            assert!(settings.validate().is_ok());
+        }
+        settings.karafuda.fixed_count = Some(101);
+        assert!(matches!(
+            settings.validate(),
+            Err(AppError::InvalidSettings { ref field, .. })
+                if field == "karafuda.fixedCount"
+        ));
+        settings.karafuda.fixed_count = None;
+        let json = serde_json::to_value(&settings.karafuda).unwrap();
+        assert!(json["fixedCount"].is_null());
+        assert!(json["allowedColors"].is_null());
     }
 
     #[test]
@@ -642,13 +681,13 @@ mod tests {
     }
 
     #[test]
-    fn audio_clip_target_serializes_with_camel_case_fields() -> Result<(), serde_json::Error> {
+    fn audio_clip_target_serializes_with_camel_case_fields() {
         let poem_target = AudioClipTarget::Poem {
             voice: EmbeddedVoiceId::Metan,
             poem_id: 17,
             part: AudioPart::Kami,
         };
-        let poem_json = serde_json::to_value(poem_target)?;
+        let poem_json = serde_json::to_value(poem_target).unwrap();
         assert_eq!(poem_json["kind"], "poem");
         assert_eq!(poem_json["voice"], "metan");
         assert_eq!(poem_json["poemId"], 17);
@@ -658,17 +697,16 @@ mod tests {
             voice: EmbeddedVoiceId::Zundamon,
             part: AudioPart::Shimo,
         };
-        let joka_json = serde_json::to_value(joka_target)?;
+        let joka_json = serde_json::to_value(joka_target).unwrap();
         assert_eq!(joka_json["kind"], "joka");
         assert_eq!(joka_json["voice"], "zundamon");
         assert_eq!(joka_json["part"], "shimo");
-        Ok(())
     }
 
     #[test]
-    fn speech_settings_serialize_to_camel_case() -> Result<(), serde_json::Error> {
+    fn speech_settings_serialize_to_camel_case() {
         let settings = SpeechSettings::default();
-        let value = serde_json::to_value(&settings)?;
+        let value = serde_json::to_value(&settings).unwrap();
         assert_eq!(value["backend"], "embedded");
         assert_eq!(value["voice"], "metan");
         assert_eq!(value["playbackRate"], 1.0);
@@ -681,17 +719,15 @@ mod tests {
         assert!(value.get("voicevoxUrl").is_none());
         assert!(value.get("voicevoxSpeakerId").is_none());
         assert!(value.get("windowsVoiceId").is_none());
-        Ok(())
     }
 
     #[test]
-    fn app_error_serializes_with_camel_case_code_tag() -> Result<(), serde_json::Error> {
+    fn app_error_serializes_with_camel_case_code_tag() {
         let err = AppError::AudioClipNotFound {
             message: "poem 101 kami".to_owned(),
         };
-        let value = serde_json::to_value(&err)?;
+        let value = serde_json::to_value(&err).unwrap();
         assert_eq!(value["code"], "audioClipNotFound");
         assert_eq!(value["message"], "poem 101 kami");
-        Ok(())
     }
 }

@@ -16,26 +16,32 @@
   - フロントエンド本番ビルド: `npm.cmd run build`
   - Rust 型・Lint・テスト: `Set-Location src-tauri; cargo check --all-targets; cargo clippy --all-targets -- -D warnings; cargo test`
   - 内蔵音声全数品質検証: `python scripts/bake-audio.py --verify-only`
+  - 統合品質・契約整合・LLM不正防止・プライバシー監査: `npm.cmd run check:integrity`
   - 単体ポータブル `.exe` ビルド: `npm.cmd run tauri:build:portable`（出力: `src-tauri/target/release/goshiki-hyakunin-isshu.exe` および自動コピー先 `release/五色百人一首_詠み人.exe`）
+  - ポータブル `.exe` バイナリ検証: `npm.cmd run check:integrity:exe`
 
 ---
 
 ## 2. Rust 側 LLM 崩れ防止ルール（`src-tauri/`）
 
-1. **Cargo Lints による機械的強制**:
-   - `src-tauri/Cargo.toml` の `[lints]` で以下を `deny` としている。これらを緩めてはならない：
-     - `unsafe_code = "deny"`
+1. **Cargo Lints / Clippy 設定による機械的強制**:
+   - `src-tauri/Cargo.toml` の `[lints]` および `src-tauri/clippy.toml` で以下を `forbid` / `deny` としている。これらを緩めてはならない：
+     - `unsafe_code = "forbid"` / `undocumented_unsafe_blocks = "deny"`
+     - `dead_code = "deny"` / `unreachable_code = "deny"` / `unreachable_patterns = "deny"` / `unused_must_use = "deny"`
      - `clippy::all = "deny"` / `clippy::pedantic = "warn"`
-     - `clippy::unwrap_used = "deny"`
-     - `clippy::expect_used = "deny"`
-     - `clippy::panic = "deny"`
-     - `clippy::todo = "deny"` / `clippy::unimplemented = "deny"`
+     - `clippy::allow_attributes = "deny"` / `clippy::allow_attributes_without_reason = "deny"`（`#[allow(...)]` によるルール回避を全面禁止）
+     - `clippy::unwrap_used = "deny"` / `clippy::expect_used = "deny"` / `clippy::unwrap_in_result = "deny"`
+     - `clippy::panic = "deny"` / `clippy::panic_in_result_fn = "deny"`
+     - `clippy::indexing_slicing = "deny"` / `clippy::string_slice = "deny"`
+     - `clippy::todo = "deny"` / `clippy::unimplemented = "deny"` / `clippy::unreachable = "deny"`
+     - `clippy::exit = "deny"` / `clippy::mem_forget = "deny"` / `clippy::let_underscore_must_use = "deny"` / `clippy::as_underscore = "deny"` / `clippy::fallible_impl_from = "deny"` / `clippy::empty_drop = "deny"`
+     - `clippy::disallowed_types = "deny"` / `clippy::disallowed_methods = "deny"`（`std::process::Command`, `std::net::{TcpStream, TcpListener, UdpSocket}`, `std::process::abort`, `std::mem::forget` を禁止）
      - `clippy::dbg_macro = "deny"` / `clippy::print_stdout = "deny"` / `clippy::print_stderr = "deny"`
 2. **`unwrap` / `expect` / `panic!` の本番コード全面禁止**:
    - すべての失敗し得る操作は `Result<T, AppError>` を返し、`?` または明示的なエラー変換で処理する。
-   - テストモジュール（`#[cfg(test)]`）のみ、`lib.rs` の `#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]` または `fn test() -> Result<(), Box<dyn std::error::Error>>` を利用してよい。
+   - テストモジュール（`#[cfg(test)]`）のみ、`src-tauri/clippy.toml` の `allow-unwrap-in-tests = true` / `allow-expect-in-tests = true` / `allow-indexing-slicing-in-tests = true` / `allow-panic-in-tests = true` により利用可能とする（本番コードへの `#[allow(...)]` / `#[expect(...)]` 混入は禁止）。
 3. **`unsafe` 全面禁止・実行時外部依存ゼロ**:
-   - 全 Rust コードで `unsafe_code = "deny"` を維持し、`unsafe` ブロックは 0 箇所とする。
+   - 全 Rust コードで `unsafe_code = "forbid"` を維持し、`unsafe` ブロックは 0 箇所とする。
    - 実行時の外部 HTTP 通信（VOICEVOX サーバー接続、`reqwest`）、Windows 音声 API（WinRT / SAPI、`windows` クレート）、ネイティブ音声再生クレート（`rodio`）、外部プロセス起動（`Command::new("powershell")` / `cmd.exe` 等）は **全面禁止**。
    - 音声は開発ビルド時に事前合成した 2 話者（四国めたん・ずんだもん）×各 202 本＝全 404 クリップ（100首×上下句＋序歌上下句）を `src-tauri/src/audio_assets.rs` にて `include_bytes!` でコンパイル時埋め込みし、`get_audio_clip` コマンドで `tauri::ipc::Response`（バイナリ）として供給する。
 4. **レイヤー分離**:
@@ -50,21 +56,27 @@
    - Tauri v2 以降の `#[tauri::command]` の引数名（Rust 側 `snake_case`）は JS 側 `invoke()` では自動的に **`camelCase`** へ変換される。引数名を変更してはならない。
 6. **空札（お手つき）と境界条件の厳格扱い**:
    - 本札と空札は必ず `CardRole::Target` / `CardRole::Karafuda` で厳格に区別する（`bool` フラグや暗黙の ID 判定は禁止）。
+   - `KarafudaSettings.allowed_colors`（`None`: 自動［未選択色すべて］ / `Some(colors)`: 指定色のみ）で空札の色を任意指定でき、本札色と重複する色はドメイン・UI の両方で自動除外する。
+   - `KarafudaSettings.fixed_count`（`None`: 割合モード / `Some(0..=100)`: 直接枚数指定モード）で空札の混入枚数を自由に指定できる（プール上限までクランプ）。
    - `KarafudaSettings.activate_below_remaining`（`None` または `2..=100`）で「指定枚数を切ってから空札混入開始」を厳密に制御し、終盤の最終 1 枚は必ず `CardRole::Target` に固定する。
-   - 全 5 色選択時など未選択色プールが空（0枚）の状態で空札が有効でも、パニック・ゼロ除算・重複混入を起こさず空札 0 枚として安全に開始し、`karafuda_pool_empty: true` と適切な `notice` を返す。
+   - `GameSettings.include_joka` のデフォルトは `false`（序歌なし）とする。
+   - 全 5 色選択時や空札指定色が空の状態で空札が有効でも、パニック・ゼロ除算・重複混入を起こさず空札 0 枚として安全に開始し、`karafuda_pool_empty: true` と適切な `notice` を返す。
 
 ---
 
 ## 3. TypeScript / React 側 LLM 崩れ防止ルール（`src/`）
 
-1. **TypeScript 厳格設定（`tsconfig.json`）**:
-   - `strict: true`、`noUncheckedIndexedAccess: true`、`exactOptionalPropertyTypes: true`、`noImplicitOverride: true`、`noFallthroughCasesInSwitch: true`、`noUnusedLocals: true`、`noUnusedParameters: true` を維持し、緩和してはならない。
+1. **TypeScript 厳格設定（`tsconfig.json` / `tsconfig.node.json`）**:
+   - `strict: true`、`noUncheckedIndexedAccess: true`、`exactOptionalPropertyTypes: true`、`noImplicitOverride: true`、`noImplicitReturns: true`、`noFallthroughCasesInSwitch: true`、`noUnusedLocals: true`、`noUnusedParameters: true`、`allowUnreachableCode: false`、`allowUnusedLabels: false` を維持し、緩和してはならない。
 2. **ESLint 厳格ルール（`eslint.config.js`）**:
-   - `any` 禁止（`@typescript-eslint/no-explicit-any` / `no-unsafe-*`）。
+   - `linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: "error" }`（インライン `eslint-disable` によるルール回避を全面禁止）。
+   - `any` 禁止（`@typescript-eslint/no-explicit-any` / `no-unsafe-*`）、非 null 断定禁止（`@typescript-eslint/no-non-null-assertion`）。
    - `@ts-ignore` / `@ts-nocheck` / `@ts-expect-error` 全面禁止（`@typescript-eslint/ban-ts-comment`）。
    - 無検証の型アサーション（`value as Foo`）全面禁止（`@typescript-eslint/consistent-type-assertions: ["error", { assertionStyle: "never" }]`）。型絞り込みには型ガードまたは Zod スキーマを使用する（`as const` は可）。
-   - 非網羅 `switch` 禁止（`@typescript-eslint/switch-exhaustiveness-check`）。
-   - 浮遊 Promise 禁止（`@typescript-eslint/no-floating-promises`）。
+   - 曖昧な truthy/falsy 判定禁止（`@typescript-eslint/strict-boolean-expressions`）、空関数・空 catch 禁止、動的 `delete` 禁止、非 Error throw/reject 禁止。
+   - 非網羅 `switch` 禁止（`@typescript-eslint/switch-exhaustiveness-check`）、浮遊 Promise 禁止（`@typescript-eslint/no-floating-promises`）。
+   - 外部通信 API（`fetch` / `XMLHttpRequest` / `WebSocket` / `EventSource`）・`eval` / `new Function`・`debugger`・テストの `.skip`/`.only`/`.todo`/`.fails` 禁止（`no-restricted-syntax`）。
+   - `src/contracts/ipc.ts` 以外での `@tauri-apps/api/*` 直接 import 禁止（`no-restricted-imports`）。
 3. **IPC 境界・内蔵音声再生規約**:
    - フロントエンドから `@tauri-apps/api/core` の `invoke` や `@tauri-apps/api/event` の `listen` を直接呼び出してはならない。必ず `src/contracts/ipc.ts` の `ipc`（またはテスト用 `GoshikiIpcClient` DI）を経由すること。
    - 内蔵音声の再生は WebView2 標準の `HTMLAudioElement` + `Blob` / `URL.createObjectURL` で行い、**必ず `audio.preservesPitch = true` を設定してピッチ維持リアルタイム速度変更（`0.60x〜1.80x`）を実現すること**。
