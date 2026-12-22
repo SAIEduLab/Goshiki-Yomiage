@@ -24,6 +24,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["わがころもでは", "つゆにぬれつつ"],
             tts_reading: ["わがころもでわ", "つゆにぬれつつ"],
         },
+        modern_translation: "秋の田の番をする仮小屋は屋根の苫の編み目が粗いので、私の着物の袖は夜露に絶えず濡れ続けている。",
     },
     PoemSeed {
         id: 4,
@@ -43,6 +44,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ふじのたかねに", "ゆきはふりつつ"],
             tts_reading: ["ふじのたかねに", "ゆきわふりつつ"],
         },
+        modern_translation: "見晴らしのよい田子の浦へ出て仰ぎ見ると、真っ白な富士の高い峰に、今も絶えず雪が降り積もっている。",
     },
     PoemSeed {
         id: 13,
@@ -62,6 +64,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["こいぞつもりて", "ふちとなりぬる"],
             tts_reading: ["こいぞつもりて", "ふちとなりぬる"],
         },
+        modern_translation: "筑波山の峰から流れ落ちる男女川が深い淵を作るように、あなたへの恋心も積もり積もって深い淵となってしまった。",
     },
     PoemSeed {
         id: 16,
@@ -81,6 +84,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["まつとしきかば", "いまかえりこん"],
             tts_reading: ["まつとしきかば", "いまかえりこん"],
         },
+        modern_translation: "別れて因幡の国へ旅立つが、稲羽山の峰の松のようにあなたが待っていると聞いたなら、すぐにも帰ってこよう。",
     },
     PoemSeed {
         id: 22,
@@ -100,6 +104,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["むべやまかぜを", "あらしというらん"],
             tts_reading: ["むべやまかぜを", "あらしとゆうらん"],
         },
+        modern_translation: "吹いたとたんに秋の草木がしおれてしまうので、なるほど山から吹きおろす風を、草木を荒らすという意味で嵐と言うのだろう。",
     },
     PoemSeed {
         id: 28,
@@ -119,6 +124,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ひとめもくさも", "かれぬとおもえば"],
             tts_reading: ["ひとめもくさも", "かれぬとおもえば"],
         },
+        modern_translation: "山里は冬こそひときわ寂しさが募るものだなあ。訪れる人も途絶え、あたりの草もすっかり枯れてしまったと思うと。",
     },
     PoemSeed {
         id: 34,
@@ -138,6 +144,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["まつもむかしの", "ともならなくに"],
             tts_reading: ["まつもむかしの", "ともならなくに"],
         },
+        modern_translation: "年老いた今、誰を心通う友としようか。長寿で名高い高砂の松でさえ、昔からのなじみの友ではないのに。",
     },
     PoemSeed {
         id: 40,
@@ -157,6 +164,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ものやおもうと", "ひとのとうまで"],
             tts_reading: ["ものやおもうと", "ひとのとうまで"],
         },
+        modern_translation: "心に秘めて隠していたのに、私の恋心は顔色に出てしまったのだなあ。何か物思いをしているのかと人に尋ねられるほどに。",
     },
     PoemSeed {
         id: 48,
@@ -176,6 +184,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["くだけてものを", "おもうころかな"],
             tts_reading: ["くだけてものを", "おもうころかな"],
         },
+        modern_translation: "激しい風に吹かれ岩に当たって砕ける波のように、つれないあなたを思い、私ひとりだけが心を砕いて悩むこのごろよ。",
     },
     PoemSeed {
         id: 51,
@@ -195,6 +204,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["さしもしらじな", "もゆるおもいを"],
             tts_reading: ["さしもしらじな", "もゆるおもいを"],
         },
+        modern_translation: "これほど恋しているとさえ言い出せないのだから、伊吹のさしも草のように燃える私の思いを、あなたはそれほどとは知るまいな。",
     },
     PoemSeed {
         id: 58,
@@ -214,6 +224,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["いでそよひとを", "わすれやわする"],
             tts_reading: ["いでそよひとを", "わすれやわする"],
         },
+        modern_translation: "有馬山の麓の猪名の笹原に風がそよぐように、そうそう、どうして私があなたのことを忘れたりしようか、決して忘れはしない。",
     },
     PoemSeed {
         id: 65,
@@ -233,6 +244,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["こいにくちなん", "なこそおしけれ"],
             tts_reading: ["こいにくちなん", "なこそおしけれ"],
         },
+        modern_translation: "恨み嘆いて涙で乾く間もない袖さえ朽ちそうで惜しいのに、この恋のために浮き名が立ち、朽ちていく私の評判がなんとも惜しいことよ。",
     },
     PoemSeed {
         id: 66,
@@ -252,6 +264,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["はなよりほかに", "しるひともなし"],
             tts_reading: ["はなよりほかに", "しるひともなし"],
         },
+        modern_translation: "山桜よ、私と同じようにしみじみと愛おしいと思っておくれ。この深い山奥には、お前の花よりほかに心通う友もいないのだから。",
     },
     PoemSeed {
         id: 72,
@@ -271,6 +284,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["かけじやそでの", "ぬれもこそすれ"],
             tts_reading: ["かけじやそでの", "ぬれもこそすれ"],
         },
+        modern_translation: "浮気とうわさに高い高師の浜の波のようなあなたには、決して心をかけまい。あとで悲しみの涙に袖が濡れては困るから。",
     },
     PoemSeed {
         id: 73,
@@ -290,6 +304,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["とやまのかすみ", "たたずもあらなん"],
             tts_reading: ["とやまのかすみ", "たたずもあらなん"],
         },
+        modern_translation: "遠い高い山の尾根の桜が美しく咲いたことよ。手前の里山の霞よ、どうか立ちこめてあの桜を隠さないでおくれ。",
     },
     PoemSeed {
         id: 80,
@@ -309,6 +324,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["みだれてけさは", "ものをこそおもえ"],
             tts_reading: ["みだれてけさわ", "ものをこそおもえ"],
         },
+        modern_translation: "あなたの愛情がいつまで長く続くのかもわからないまま、黒髪のように心が乱れて、今朝は切ない物思いに沈んでいる。",
     },
     PoemSeed {
         id: 83,
@@ -328,6 +344,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["やまのおくにも", "しかぞなくなる"],
             tts_reading: ["やまのおくにも", "しかぞなくなる"],
         },
+        modern_translation: "つらいこの世には苦しみから逃れる道などないのだなあ。深く思い詰めて入った山の奥にまで、物悲しい鹿の鳴き声が聞こえてくる。",
     },
     PoemSeed {
         id: 84,
@@ -347,6 +364,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["うしとみしよぞ", "いまはこいしき"],
             tts_reading: ["うしとみしよぞ", "いまわこいしき"],
         },
+        modern_translation: "この先まだ生き長らえたなら、今のつらい日々さえ懐かしく思い出されるのだろうか。かつてつらいと思った昔が、今は恋しいのだから。",
     },
     PoemSeed {
         id: 86,
@@ -366,6 +384,7 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["かこちがおなる", "わがなみだかな"],
             tts_reading: ["かこちがおなる", "わがなみだかな"],
         },
+        modern_translation: "嘆けと言って月が私に物思いをさせるわけでもないのに、まるで月のせいにするかのようにこぼれ落ちる私の涙よ。",
     },
     PoemSeed {
         id: 97,
@@ -385,5 +404,6 @@ pub const PINK_POEMS: [PoemSeed; 20] = [
             modern_kana: ["やくやもしおの", "みもこがれつつ"],
             tts_reading: ["やくやもしおの", "みもこがれつつ"],
         },
+        modern_translation: "いくら待っても来ない恋人を待ち続ける松帆の浦の夕なぎに、焼く藻塩のように私の身も恋い焦がれ続けている。",
     },
 ];

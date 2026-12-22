@@ -92,6 +92,7 @@ mod tests {
                 modern_kana: ["しものくいち".to_owned(), "しものくに".to_owned()],
                 tts_reading: ["しものくいち".to_owned(), "しものくに".to_owned()],
             },
+            modern_translation: "テスト用の現代語訳。".to_owned(),
         }
     }
 

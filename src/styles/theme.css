@@ -971,6 +971,15 @@ select:focus-visible {
   color: var(--ink-secondary);
 }
 
+.competitive-preset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
 .karafuda-color-toolbar {
   display: flex;
   align-items: center;
@@ -1799,6 +1808,38 @@ select:focus-visible {
   color: var(--ink-muted);
 }
 
+/* 和モダン現代語訳ブロック（金茶細罫線・淡生成り背景・ゴシック体） */
+.translation-block {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 2.5px solid var(--gold);
+  border-radius: 0 6px 6px 0;
+  background: var(--bg-paper-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.finished-last-card .translation-block {
+  background: var(--bg-paper);
+}
+
+.translation-label {
+  font-family: var(--font-gothic);
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  letter-spacing: 0.08em;
+}
+
+.translation-text {
+  margin: 0;
+  font-family: var(--font-gothic);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
 .kimariji-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2028,6 +2069,16 @@ select:focus-visible {
 
 .quick-voice-btn--zundamon.quick-voice-btn--active {
   background: var(--voice-zundamon);
+  color: #fff;
+}
+
+.quick-style-btn--polite.quick-voice-btn--active {
+  background: var(--indigo);
+  color: #fff;
+}
+
+.quick-style-btn--competitive.quick-voice-btn--active {
+  background: var(--vermilion);
   color: #fff;
 }
 
@@ -2269,6 +2320,14 @@ select:focus-visible {
   font-family: var(--font-mincho);
   color: var(--ink-primary);
   line-height: 1.5;
+}
+
+.history-detail-translation {
+  font-family: var(--font-gothic);
+  color: var(--ink-secondary);
+  border-left: 2px solid var(--gold);
+  padding-left: 7px;
+  line-height: 1.55;
 }
 
 .history-detail-meta {

@@ -22,4 +22,5 @@ pub const JOKA_SEED: JokaSeed = JokaSeed {
         modern_kana: ["いまをはるべと", "さくやこのはな"],
         tts_reading: ["いまをはるべと", "さくやこのはな"],
     },
+    modern_translation: "難波の港に咲くこの梅の花よ、長い冬ごもりを終えて、今こそ春だと美しく咲いていることよ。",
 };

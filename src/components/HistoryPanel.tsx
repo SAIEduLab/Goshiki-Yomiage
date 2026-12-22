@@ -5,10 +5,15 @@ import { ColorDot } from "./WashiOrnament";
 
 export interface HistoryPanelProps {
   readonly history: readonly DrawnCard[];
+  readonly showTranslation: boolean;
   readonly onClose: () => void;
 }
 
-export function HistoryPanel({ history, onClose }: HistoryPanelProps) {
+export function HistoryPanel({
+  history,
+  showTranslation,
+  onClose,
+}: HistoryPanelProps) {
   const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
 
   const targetCount = history.filter((item) => item.role === "target").length;
@@ -46,7 +51,7 @@ export function HistoryPanel({ history, onClose }: HistoryPanelProps) {
             <span>計 {String(history.length)}枚</span>
             <span>本札 {String(targetCount)}</span>
             {karafudaCount > 0 ? (
-              <span>空札 {String(karafudaCount)}</span>
+              <span>お手つき {String(karafudaCount)}</span>
             ) : null}
           </div>
         </div>
@@ -92,7 +97,11 @@ export function HistoryPanel({ history, onClose }: HistoryPanelProps) {
                           {colorMeta.label}
                         </span>
                         {isKarafuda ? (
-                          <span className="history-karafuda-tag">空札</span>
+                          <span className="history-karafuda-tag">
+                            {card.karafudaSource === "alreadyRead"
+                              ? "既読札"
+                              : "空札"}
+                          </span>
                         ) : null}
                       </span>
                     </div>
@@ -118,6 +127,15 @@ export function HistoryPanel({ history, onClose }: HistoryPanelProps) {
                         <strong>原典:</strong> {card.poem.kami.kanji.join(" ")}{" "}
                         ／ {card.poem.shimo.kanji.join(" ")}
                       </div>
+                      {showTranslation ? (
+                        <div
+                          className="history-detail-line history-detail-translation"
+                          data-testid={`history-translation-${String(card.sequenceNumber)}`}
+                        >
+                          <strong>現代語訳:</strong>{" "}
+                          {card.poem.modernTranslation}
+                        </div>
+                      ) : null}
                       <div className="history-detail-meta">
                         動的決まり字: {card.dynamicKimariji} ／ 標準:{" "}
                         {card.poem.kimarijiStandard}

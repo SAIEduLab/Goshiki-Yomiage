@@ -246,8 +246,11 @@ function checkContracts() {
   const enumPairs = [
     ["Color", "ColorSchema"],
     ["EmbeddedVoiceId", "EmbeddedVoiceIdSchema"],
+    ["ReadingStyle", "ReadingStyleSchema"],
+    ["CompetitiveFlow", "CompetitiveFlowSchema"],
     ["AudioPart", "AudioPartSchema"],
     ["CardRole", "CardRoleSchema"],
+    ["KarafudaSource", "KarafudaSourceSchema"],
     ["KarafudaPreset", "KarafudaPresetSchema"],
     ["SpeechBackendKind", "SpeechBackendKindSchema"],
     ["SessionPhase", "SessionPhaseSchema"],
@@ -292,6 +295,69 @@ function checkContracts() {
       extractRustStructFields(rustTypes, rustStruct),
       extractTsZodObjectKeys(tsTypes, tsSchema),
     );
+  }
+
+  checkAudioClipTargetContract(rustTypes, tsTypes);
+}
+
+function checkAudioClipTargetContract(rustTypes, tsTypes) {
+  const rustEnumMatch = rustTypes.match(/pub\s+enum\s+AudioClipTarget\s*\{([\s\S]*?)\n\}/);
+  if (!rustEnumMatch) {
+    fail("contract", "Rust enum AudioClipTarget が見つかりません");
+    return;
+  }
+  const tsUnionMatch = tsTypes.match(
+    /export\s+const\s+AudioClipTargetSchema\s*=\s*z\.discriminatedUnion\("kind",\s*\[([\s\S]*?)\n\]\)/,
+  );
+  if (!tsUnionMatch) {
+    fail("contract", "TS AudioClipTargetSchema が見つかりません");
+    return;
+  }
+  const rustVariants = {};
+  for (const vm of rustEnumMatch[1].matchAll(/([A-Z][A-Za-z0-9_]*)\s*\{([\s\S]*?)\}/g)) {
+    const name = vm[1].charAt(0).toLowerCase() + vm[1].slice(1);
+    const fields = [];
+    for (const line of vm[2].split(/\r?\n/)) {
+      const cleaned = line.replace(/\/\/.*$/, "").trim();
+      const fm = cleaned.match(/^([a-z0-9_]+)\s*:/);
+      if (fm) {
+        fields.push(snakeToCamel(fm[1]));
+      }
+    }
+    rustVariants[name] = fields;
+  }
+  const tsVariants = {};
+  for (const vm of tsUnionMatch[1].matchAll(/z\.object\(\{([\s\S]*?)\}\)/g)) {
+    const kindMatch = vm[1].match(/kind:\s*z\.literal\("([^"]+)"\)/);
+    if (!kindMatch) {
+      continue;
+    }
+    const name = kindMatch[1];
+    const fields = [];
+    for (const line of vm[1].split(/\r?\n/)) {
+      const cleaned = line.replace(/\/\/.*$/, "").trim();
+      const km = cleaned.match(/^([a-zA-Z0-9_]+)\s*:/);
+      if (km && km[1] !== "kind") {
+        fields.push(km[1]);
+      }
+    }
+    tsVariants[name] = fields;
+  }
+  assertSameSet(
+    "contract",
+    "AudioClipTarget variants",
+    Object.keys(rustVariants),
+    Object.keys(tsVariants),
+  );
+  for (const variant of Object.keys(rustVariants)) {
+    if (tsVariants[variant]) {
+      assertSameSet(
+        "contract",
+        `AudioClipTarget::${variant} fields`,
+        rustVariants[variant],
+        tsVariants[variant],
+      );
+    }
   }
 }
 
@@ -577,16 +643,27 @@ function checkOfflineAndAssets() {
   if (rootOggs.length > 0) {
     fail("assets", `src-tauri/assets/audio/ 直下に旧音声ファイルが残存しています: ${rootOggs.length}件`);
   }
-  for (const voice of ["metan", "zundamon"]) {
-    const dir = path.join(audioRoot, voice);
+  const expectedAudioBanks = [
+    "metan",
+    "zundamon",
+    "metan_competitive",
+    "zundamon_competitive",
+  ];
+  let totalOggCount = 0;
+  for (const bank of expectedAudioBanks) {
+    const dir = path.join(audioRoot, bank);
     if (!fs.existsSync(dir)) {
-      fail("assets", `src-tauri/assets/audio/${voice}/ が存在しません`);
+      fail("assets", `src-tauri/assets/audio/${bank}/ が存在しません`);
       continue;
     }
     const oggs = fs.readdirSync(dir).filter((n) => n.endsWith(".ogg"));
     if (oggs.length !== 202) {
-      fail("assets", `src-tauri/assets/audio/${voice}/ の音声数が202ではありません: ${oggs.length}`);
+      fail("assets", `src-tauri/assets/audio/${bank}/ の音声数が202ではありません: ${oggs.length}`);
     }
+    totalOggCount += oggs.length;
+  }
+  if (totalOggCount !== 808) {
+    fail("assets", `音声アセット総数が808ではありません: ${totalOggCount}`);
   }
 }
 
@@ -700,8 +777,8 @@ function checkPortableExe() {
     count += 1;
     pos += needle.length;
   }
-  if (count !== 404) {
-    fail("exe", `埋め込み OpusHead 数が期待値 404 と一致しません: ${count}`);
+  if (count !== 808) {
+    fail("exe", `埋め込み OpusHead 数が期待値 808 と一致しません: ${count}`);
   } else {
     console.log(`[exe] OK: ${stat.size} bytes, OpusHead=${count}`);
   }
@@ -725,7 +802,7 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `[integrity] PASS: 契約整合・LLM不正防止・オフライン・音声アセット(404)・プライバシー検査すべて合格${
+  `[integrity] PASS: 契約整合・LLM不正防止・オフライン・音声アセット(808)・プライバシー検査すべて合格${
     VERIFY_EXE ? " (+ ポータブルexe検証)" : ""
   }`,
 );

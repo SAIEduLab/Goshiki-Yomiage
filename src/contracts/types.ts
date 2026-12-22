@@ -44,6 +44,7 @@ export const PoemSchema = z.object({
   kimarijiStandard: z.string().min(1),
   kami: KamiVerseSchema,
   shimo: ShimoVerseSchema,
+  modernTranslation: z.string().min(1),
 });
 export type Poem = z.infer<typeof PoemSchema>;
 
@@ -53,6 +54,7 @@ export const JokaSchema = z.object({
   authorKana: z.string().min(1),
   kami: KamiVerseSchema,
   shimo: ShimoVerseSchema,
+  modernTranslation: z.string().min(1),
 });
 export type Joka = z.infer<typeof JokaSchema>;
 
@@ -65,6 +67,24 @@ export const EMBEDDED_VOICE_LABELS_JA: Readonly<Record<EmbeddedVoiceId, string>>
   zundamon: "ずんだもん",
 };
 
+export const READING_STYLE_VALUES = ["polite", "competitive"] as const;
+export const ReadingStyleSchema = z.enum(READING_STYLE_VALUES);
+export type ReadingStyle = z.infer<typeof ReadingStyleSchema>;
+
+export const READING_STYLE_LABELS_JA: Readonly<Record<ReadingStyle, string>> = {
+  polite: "丁寧読み",
+  competitive: "競技リズム",
+};
+
+export const COMPETITIVE_FLOW_VALUES = ["single", "kaeshi"] as const;
+export const CompetitiveFlowSchema = z.enum(COMPETITIVE_FLOW_VALUES);
+export type CompetitiveFlow = z.infer<typeof CompetitiveFlowSchema>;
+
+export const COMPETITIVE_FLOW_LABELS_JA: Readonly<Record<CompetitiveFlow, string>> = {
+  single: "1首完結",
+  kaeshi: "返し連読",
+};
+
 export const AudioPartSchema = z.enum(["kami", "shimo"]);
 export type AudioPart = z.infer<typeof AudioPartSchema>;
 
@@ -72,12 +92,14 @@ export const AudioClipTargetSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("poem"),
     voice: EmbeddedVoiceIdSchema,
+    style: ReadingStyleSchema,
     poemId: z.number().int().min(1).max(100),
     part: AudioPartSchema,
   }),
   z.object({
     kind: z.literal("joka"),
     voice: EmbeddedVoiceIdSchema,
+    style: ReadingStyleSchema,
     part: AudioPartSchema,
   }),
 ]);
@@ -118,15 +140,27 @@ export type CatalogResponse = z.infer<typeof CatalogResponseSchema>;
 export const CardRoleSchema = z.enum(["target", "karafuda"]);
 export type CardRole = z.infer<typeof CardRoleSchema>;
 
+export const KARAFUDA_SOURCE_VALUES = ["unselectedColor", "alreadyRead"] as const;
+export const KarafudaSourceSchema = z.enum(KARAFUDA_SOURCE_VALUES);
+export type KarafudaSource = z.infer<typeof KarafudaSourceSchema>;
+
+export const KARAFUDA_SOURCE_LABELS_JA: Readonly<Record<KarafudaSource, string>> = {
+  unselectedColor: "他色の空札",
+  alreadyRead: "既読札",
+};
+
+export const KARAFUDA_PROBABILITY_MIN = 0;
+export const KARAFUDA_PROBABILITY_MAX = 80;
+
 export const KarafudaPresetSchema = z.enum(["none", "light", "standard", "heavy", "custom"]);
 export type KarafudaPreset = z.infer<typeof KarafudaPresetSchema>;
 
 export const KarafudaSettingsSchema = z.object({
   enabled: z.boolean(),
   preset: KarafudaPresetSchema,
-  ratioPercent: z.number().int().min(0).max(100),
+  probabilityPercent: z.number().int().min(KARAFUDA_PROBABILITY_MIN).max(KARAFUDA_PROBABILITY_MAX),
   maxCount: z.number().int().min(0).max(100).nullable(),
-  fixedCount: z.number().int().min(0).max(100).nullable(),
+  includeAlreadyRead: z.boolean(),
   revealRoleImmediately: z.boolean(),
   activateBelowRemaining: z.number().int().min(2).max(100).nullable(),
   allowedColors: z.array(ColorSchema).nullable(),
@@ -139,10 +173,15 @@ export type SpeechBackendKind = z.infer<typeof SpeechBackendKindSchema>;
 export const PLAYBACK_RATE_MIN = 0.6;
 export const PLAYBACK_RATE_MAX = 1.8;
 export const PLAYBACK_RATE_DEFAULT = 1.0;
+export const KAESHI_PAUSE_MS_DEFAULT = 1000;
+export const KAESHI_PAUSE_MS_MAX = 5000;
 
 export const SpeechSettingsSchema = z.object({
   backend: SpeechBackendKindSchema,
   voice: EmbeddedVoiceIdSchema,
+  readingStyle: ReadingStyleSchema,
+  competitiveFlow: CompetitiveFlowSchema,
+  kaeshiPauseMs: z.number().int().min(0).max(KAESHI_PAUSE_MS_MAX),
   playbackRate: z.number().min(PLAYBACK_RATE_MIN).max(PLAYBACK_RATE_MAX),
   volume: z.number().min(0.0).max(1.0),
   kamiToShimoPauseMs: z.number().int().min(0).max(5000),
@@ -182,19 +221,18 @@ export const DrawnCardSchema = z.object({
   sequenceNumber: z.number().int().min(1),
   poem: PoemSchema,
   role: CardRoleSchema,
+  karafudaSource: KarafudaSourceSchema.nullable(),
   dynamicKimariji: z.string(),
 });
 export type DrawnCard = z.infer<typeof DrawnCardSchema>;
 
 export const SessionProgressSchema = z.object({
   drawnTotal: z.number().int().nonnegative(),
-  totalCards: z.number().int().nonnegative(),
   totalTargetCards: z.number().int().nonnegative(),
   drawnTargetCards: z.number().int().nonnegative(),
   remainingTargetCards: z.number().int().nonnegative(),
-  totalKarafudaCards: z.number().int().nonnegative(),
   drawnKarafudaCards: z.number().int().nonnegative(),
-  remainingKarafudaCards: z.number().int().nonnegative(),
+  karafudaPoolSize: z.number().int().nonnegative(),
 });
 export type SessionProgress = z.infer<typeof SessionProgressSchema>;
 
@@ -242,6 +280,9 @@ export function createDefaultSpeechSettings(): SpeechSettings {
   return {
     backend: "embedded",
     voice: "metan",
+    readingStyle: "polite",
+    competitiveFlow: "single",
+    kaeshiPauseMs: KAESHI_PAUSE_MS_DEFAULT,
     playbackRate: PLAYBACK_RATE_DEFAULT,
     volume: 1.0,
     kamiToShimoPauseMs: 1200,
@@ -256,9 +297,9 @@ export function createDefaultKarafudaSettings(): KarafudaSettings {
   return {
     enabled: false,
     preset: "none",
-    ratioPercent: 0,
+    probabilityPercent: 0,
     maxCount: null,
-    fixedCount: null,
+    includeAlreadyRead: false,
     revealRoleImmediately: true,
     activateBelowRemaining: null,
     allowedColors: null,

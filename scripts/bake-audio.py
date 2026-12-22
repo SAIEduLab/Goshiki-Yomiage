@@ -1,37 +1,31 @@
 #!/usr/bin/env python3
-"""
-五色百人一首 詠み人（全100首＋序歌＝202クリップ × 2話者＝計404クリップ）
+r"""
+五色百人一首 詠み人（全100首＋序歌＝202クリップ × 2話者 × 2スタイル＝計808クリップ）
 事前 VOICEVOX 短歌音声ベイク＆3層デジタル全数検証スクリプト
 
 - 収録話者（デフォルト両方）:
-  - metan    : 四国めたん（ノーマル, speaker_id=2, VOICEVOX:四国めたん） -> src-tauri/assets/audio/metan/*.ogg
-  - zundamon : ずんだもん（ノーマル, speaker_id=3, VOICEVOX:ずんだもん） -> src-tauri/assets/audio/zundamon/*.ogg
+  - metan    : 四国めたん（トーク: ノーマル id=2 / ハミング: ノーマル id=3002, VOICEVOX:四国めたん）
+  - zundamon : ずんだもん（トーク: ノーマル id=3 / ハミング: ノーマル id=3003, VOICEVOX:ずんだもん）
+- 収録スタイル（--style polite | competitive | all）:
+  - polite      : 丁寧読み（トークAPI）-> src-tauri/assets/audio/{metan,zundamon}/*.ogg
+  - competitive : 競技リズム（ハミングAPI、教師: 波音リツ id=6000, VOICEVOX:波音リツ）
+                  -> src-tauri/assets/audio/{metan_competitive,zundamon_competitive}/*.ogg
 - 元データ: src-tauri/src/data/{blue,pink,yellow,green,orange,joka}.rs
-- 監査ログ: scripts/baked-readings-audit.json（全404クリップの発音モーラ列・アクセント句・
-  句間ポーズ・ffprobe/volumedetect/silencedetect・発話速度・外れ値候補を話者別＆全体で網羅出力）
+- 監査ログ: scripts/baked-readings-audit.json（全808クリップの発音モーラ・音素・
+  ffprobe/volumedetect/silencedetect・発話速度・外れ値候補をスタイル＆話者別・全体で網羅出力）
 
 使用例:
-  # 全2話者×202＝404クリップを標準設定（speedScale=0.70）で一括ベイク
-  python scripts/bake-audio.py
+  # 競技リズム 2話者×202＝404クリップを一括ベイク（既存の丁寧読み404本は変更しない）
+  python scripts/bake-audio.py --style competitive
 
-  # ずんだもんだけ再ベイク／特定パラメータ変更
-  python scripts/bake-audio.py --voices zundamon --speed-scale 0.72 --pause-kami 0.21
+  # 代表サンプルのみ競技リズム試作（歌番号・joka・clip_id いずれも可）
+  python scripts/bake-audio.py --style competitive --only joka,1,3,17,44,76,87,100
 
-  # 特定の歌だけ部分再ベイク（歌番号・joka・clip_id いずれも可、カンマ/スペース両対応）
-  python scripts/bake-audio.py --only 44,76
-  python scripts/bake-audio.py --voices metan --only joka 001_kami
-
-  # 特定の歌だけ読み/AquesTalkアクセント等を上書きするJSONを指定して再ベイク
-  python scripts/bake-audio.py --only 44,76 --overrides scripts/audio-overrides.json
-
-  # VOICEVOX 発音モーラ検証のみ（音声未出力）
-  python scripts/bake-audio.py --dry-run-audit
-
-  # 既存 OGG 全404ファイルの ffprobe / 波形品質検証のみ
+  # 既存 OGG 全808ファイルの ffprobe / 波形品質検証のみ
   python scripts/bake-audio.py --verify-only
 
   # VOICEVOX run.exe を自動起動→ベイク→自動停止まで一括実行
-  python scripts/bake-audio.py --launch-engine "%LOCALAPPDATA%\voicevox-engine\run.exe"
+  python scripts/bake-audio.py --style competitive --launch-engine "%APPDATA%\voicevox\vvpp-engines\VOICEVOX_Engine+*\run.exe"
 """
 
 from __future__ import annotations
@@ -39,6 +33,7 @@ from __future__ import annotations
 import argparse
 import array
 import concurrent.futures
+import glob
 import json
 import math
 import os
@@ -74,6 +69,8 @@ VOICE_PROFILES: dict[str, dict[str, Any]] = {
     "metan": {
         "voice_id": "metan",
         "speaker_id": 2,
+        "singer_id": 3002,
+        "competitive_root_midi": 62,  # D4 (日本伝統 民謡・陽音階: D4-E4-F4-G4)
         "expected_speaker_name": "四国めたん",
         "expected_style_name": "ノーマル",
         "default_credit": "VOICEVOX:四国めたん",
@@ -81,14 +78,61 @@ VOICE_PROFILES: dict[str, dict[str, Any]] = {
     "zundamon": {
         "voice_id": "zundamon",
         "speaker_id": 3,
+        "singer_id": 3003,
+        "competitive_root_midi": 64,  # E4 (日本伝統 民謡・陽音階: E4-F#4-G4-A4)
         "expected_speaker_name": "ずんだもん",
         "expected_style_name": "ノーマル",
         "default_credit": "VOICEVOX:ずんだもん",
     },
 }
 VOICE_ORDER: tuple[str, ...] = ("metan", "zundamon")
+STYLE_ORDER: tuple[str, ...] = ("polite", "competitive")
 
-# デフォルト短歌韻律チューニング定数（CLI引数で容易に変更可能）
+# 競技リズム（VOICEVOX ハミング合成）用 教師ソングモデル＆韻律設計定数
+COMPETITIVE_TEACHER_SPEAKER_ID = 6000
+COMPETITIVE_TEACHER_EXPECTED_NAME = "波音リツ"
+COMPETITIVE_TEACHER_EXPECTED_STYLE = "ノーマル"
+COMPETITIVE_TEACHER_CREDIT = "VOICEVOX:波音リツ"
+VOICEVOX_SING_FPS = 93.75  # 24000 / 256
+
+# 競技リズム 音階オフセット（低め開始・中音繋ぎ・張り高音・二句/四句頂点: 陽音階 0, +2, +3, +5 半音）
+COMPETITIVE_SCALE_INTERVALS: tuple[int, int, int, int] = (0, 2, 3, 5)
+COMPETITIVE_LEAD_SILENCE_SEC = 0.08
+COMPETITIVE_TAIL_SILENCE_SEC = 0.16
+COMPETITIVE_PAUSE_KU1_TO_KU2_SEC = 0.14
+COMPETITIVE_PAUSE_KU2_TO_KU3_SEC = 0.16
+COMPETITIVE_PAUSE_SHIMO_SEC = 0.16
+COMPETITIVE_NORMAL_MORA_SEC = 0.195
+COMPETITIVE_JIAMARI_MORA_SEC = 0.175
+COMPETITIVE_KIMARIJI_HEAD_SEC = 0.205
+COMPETITIVE_KU1_END_SEC = 0.40
+COMPETITIVE_KU2_END_SEC = 0.45
+COMPETITIVE_KU3_PENULT_SEC = 0.29
+COMPETITIVE_KU3_TAIL_SEC = 0.72
+COMPETITIVE_KU4_END_SEC = 0.45
+COMPETITIVE_KU5_PENULT_SEC = 0.25
+COMPETITIVE_SHIMO_YOIN_SEC = 2.00
+COMPETITIVE_SHIMO_YOIN_N_VOWEL_SEC = 1.32
+COMPETITIVE_SHIMO_YOIN_N_CLOSE_SEC = 0.68
+COMPETITIVE_KU_END_N_VOWEL_SEC = 0.34
+COMPETITIVE_KU_END_N_CLOSE_SEC = 0.22
+COMPETITIVE_KU3_TAIL_N_VOWEL_SEC = 0.46
+COMPETITIVE_KU3_TAIL_N_CLOSE_SEC = 0.30
+
+# 競技ハミング合成での歴史的仮名遣い由来オ段長音（「てふ／けふ／あふ」由来の厳密8クリップのみ）
+# 動詞語尾「おもう／さそう／かよう／おうる／とう／おおう」や語境界「の・うら」はそのまま ウ を維持する
+COMPETITIVE_PHONETIC_LONG_O_REPLACEMENTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "002_shimo": (("ちょう", "ちょお"),),
+    "010_shimo": (("おうさか", "おおさか"),),
+    "025_kami": (("おうさか", "おおさか"),),
+    "041_kami": (("ちょう", "ちょお"),),
+    "054_shimo": (("きょう", "きょお"),),
+    "056_shimo": (("おうこと", "おおこと"),),
+    "061_shimo": (("きょう", "きょお"),),
+    "062_shimo": (("おうさか", "おおさか"),),
+}
+
+# デフォルト短歌韻律チューニング定数（丁寧読み・CLI引数で容易に変更可能）
 # 実機試聴フィードバックに基づき、旧 0.88 の約 0.8 倍となる 0.70 を落ち着いた標準ベース速度に採用
 DEFAULT_SPEED_SCALE = 0.70
 DEFAULT_PITCH_SCALE = 0.0
@@ -101,17 +145,28 @@ DEFAULT_PAUSE_MORA_KAMI_QUERY_SEC = 0.22  # speedScale=0.70 適用後 実効約 
 DEFAULT_PAUSE_MORA_SHIMO_QUERY_SEC = 0.23  # speedScale=0.70 適用後 実効約 0.329 秒
 OUTPUT_SAMPLING_RATE = 24000
 
-# FFmpeg 発話区間 RMS 正規化・Opus エンコード設定（2話者404本で合計約9〜10MB・高音質軽量バランス）
+# FFmpeg 発話区間 RMS 正規化・Opus エンコード設定（全808本で合計約20〜26MiB・高音質軽量バランス）
 TARGET_ACTIVE_RMS_DBFS = -15.5
 LIMITER_CEILING_LINEAR = 0.794  # 約 -2.0 dBFS（Opus エンコード後のオーバーシュート込みで音割れゼロ保証）
 DEFAULT_OPUS_BITRATE = "40k"
 OPUS_SAMPLE_RATE = 48000
 
-# 品質検証しきい値（speedScale=0.70 ベース速度・四国めたん＆ずんだもん両話者対応）
+# 品質検証しきい値（丁寧読み / 競技リズム別）
 MIN_DURATION_SEC = 2.0
 MAX_DURATION_SEC = 15.0
 MIN_SEC_PER_MORA_SPEECH = 0.14
 MAX_SEC_PER_MORA_SPEECH = 0.30
+
+COMPETITIVE_MIN_DURATION_KAMI_SEC = 3.8
+COMPETITIVE_MAX_DURATION_KAMI_SEC = 7.0
+COMPETITIVE_MIN_DURATION_SHIMO_SEC = 4.2
+COMPETITIVE_MAX_DURATION_SHIMO_SEC = 7.5
+COMPETITIVE_MIN_SEC_PER_MORA_KAMI = 0.20
+COMPETITIVE_MAX_SEC_PER_MORA_KAMI = 0.36
+COMPETITIVE_MIN_SEC_PER_MORA_SHIMO = 0.26
+COMPETITIVE_MAX_SEC_PER_MORA_SHIMO = 0.44
+COMPETITIVE_MAX_LEADING_SILENCE_SEC = 0.35
+
 MAX_PEAK_DB = -0.5  # 音割れゼロ確認
 MIN_MEAN_DB = -21.5
 MAX_MEAN_DB = -12.0
@@ -337,6 +392,23 @@ def parse_voices_arg(raw_voices: str) -> list[str]:
     return selected
 
 
+def parse_style_arg(raw_style: str) -> list[str]:
+    val = raw_style.strip().lower()
+    if val == "all":
+        return list(STYLE_ORDER)
+    if val in STYLE_ORDER:
+        return [val]
+    raise RuntimeError(f"未定義の --style が指定されました: {raw_style!r} (候補: polite, competitive, all)")
+
+
+def subdir_for_voice_style(voice: str, style: str) -> str:
+    if style == "polite":
+        return voice
+    if style == "competitive":
+        return f"{voice}_competitive"
+    raise RuntimeError(f"未定義の style です: {style!r}")
+
+
 def expand_only_filter(only_args: list[str], all_specs: list[ClipSpec]) -> set[str]:
     """--only 44,76 / --only joka / --only 044_kami などの柔軟指定を clip_id 集合へ展開する。"""
     valid_ids = {s.clip_id for s in all_specs}
@@ -465,6 +537,27 @@ class VoicevoxClient:
                     return version, name, style, credit
         raise RuntimeError(f"speaker_id={speaker_id} が VOICEVOX /speakers に存在しません")
 
+    def resolve_singer(self, singer_id: int) -> tuple[str, str, str, str]:
+        """singer_id から (engine_version, singer_name, style_name, credit_text) を解決する。"""
+        version = str(self.get_json("/version"))
+        singers = self.get_json("/singers")
+        for s in singers:
+            for st in s.get("styles", []):
+                if st.get("id") == singer_id:
+                    name = str(s["name"])
+                    style = str(st["name"])
+                    uuid = str(s["speaker_uuid"])
+                    credit = f"VOICEVOX:{name}"
+                    try:
+                        info = self.get_json(f"/singer_info?speaker_uuid={uuid}&resource_format=url")
+                        m = re.search(r"「(VOICEVOX:[^」]+)」", str(info.get("policy", "")))
+                        if m:
+                            credit = m.group(1)
+                    except Exception:
+                        pass
+                    return version, name, style, credit
+        raise RuntimeError(f"singer_id={singer_id} が VOICEVOX /singers に存在しません")
+
     def accent_phrases(self, text: str, speaker_id: int, is_kana: bool = False) -> list[dict[str, Any]]:
         return self.post_json(
             "/accent_phrases",
@@ -479,6 +572,16 @@ class VoicevoxClient:
 
     def synthesis(self, query: dict[str, Any], speaker_id: int) -> bytes:
         return self.post_bytes("/synthesis", params={"speaker": speaker_id}, body=query)
+
+    def sing_frame_audio_query(self, score: dict[str, Any], teacher_speaker_id: int) -> dict[str, Any]:
+        return self.post_json(
+            "/sing_frame_audio_query",
+            params={"speaker": teacher_speaker_id},
+            body=score,
+        )
+
+    def frame_synthesis(self, query: dict[str, Any], singer_id: int) -> bytes:
+        return self.post_bytes("/frame_synthesis", params={"speaker": singer_id}, body=query)
 
 
 def extract_moras(accent_phrases: list[dict[str, Any]]) -> list[str]:
@@ -688,6 +791,319 @@ def build_clip_query(
     return query, mora_info
 
 
+def sec_to_sing_frames(sec: float) -> int:
+    return max(1, int(round(sec * VOICEVOX_SING_FPS)))
+
+
+def expected_phonemes_for_moras(moras: list[str]) -> list[str]:
+    """カタカナモーラ列を VOICEVOX ソング音素列へ展開する（誤読ゼロ機械検証用）。"""
+    phonemes: list[str] = []
+    for mora in moras:
+        if mora not in MORA_PHONEME_MAP:
+            raise RuntimeError(f"競技リズム合成で未定義モーラを検出: {mora!r}")
+        cons, vow = MORA_PHONEME_MAP[mora]
+        if cons is not None:
+            phonemes.append(cons)
+        phonemes.append(vow)
+    return phonemes
+
+
+def apply_competitive_long_o(clip_id: str, tts_ku: str) -> str:
+    """歴史的仮名遣い由来のオ段長音8クリップのみハミング歌唱用かなの「う」を「お」へ変換する。"""
+    result = tts_ku
+    for src, dst in COMPETITIVE_PHONETIC_LONG_O_REPLACEMENTS.get(clip_id, ()):
+        result = result.replace(src, dst)
+    return result
+
+
+def build_competitive_score(
+    spec: ClipSpec,
+    root_midi: int,
+    clip_override: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str], list[str], list[float]]:
+    """
+    五色百人一首 競技会・練習動画向けの読唱楽譜（陽音階 0/+2/+3/+5 半音・約2.0秒余韻）を構築する。
+    字余り（6音/8音句）・末尾「ん」・一字決まり・拗音・オ段長音すべてを汎用処理する。
+    """
+    ov = clip_override or {}
+    tts_override = ov.get("tts_reading")
+    tts_kus = tuple(tts_override) if tts_override is not None else spec.tts_reading
+    root = int(ov.get("root_midi", root_midi))
+    low_off, mid_off, high_off, climax_off = COMPETITIVE_SCALE_INTERVALS
+    is_shimo = spec.part == "shimo"
+
+    notes: list[dict[str, Any]] = [
+        {"key": None, "frame_length": sec_to_sing_frames(COMPETITIVE_LEAD_SILENCE_SEC), "lyric": ""}
+    ]
+    note_meta: list[dict[str, Any]] = [{"role": "lead"}]
+    expected_moras_all: list[str] = []
+    sing_moras_all: list[str] = []
+    pause_secs: list[float] = []
+
+    for ku_idx, tts_ku in enumerate(tts_kus):
+        expected_ku_moras = hiragana_to_expected_moras(tts_ku)
+        sing_ku_text = apply_competitive_long_o(spec.clip_id, tts_ku)
+        moras = hiragana_to_expected_moras(sing_ku_text)
+        expected_moras_all.extend(expected_ku_moras)
+        sing_moras_all.extend(moras)
+        n = len(moras)
+        is_first_ku = ku_idx == 0
+        is_last_ku = ku_idx == len(tts_kus) - 1
+        ends_with_n = n >= 2 and moras[-1] == "ン"
+        expected_len = 7 if (is_shimo or ku_idx == 1) else 5
+        normal_dur = COMPETITIVE_NORMAL_MORA_SEC if n <= expected_len else COMPETITIVE_JIAMARI_MORA_SEC
+
+        for i, mora in enumerate(moras):
+            # --- 音高設計（日本伝統 陽音階: 1音目低め明瞭→2音目以降堂々張り→句末落ち着き） ---
+            if not is_shimo:
+                if ku_idx == 0:
+                    if i == 0:
+                        key = root + low_off
+                    elif i < n - 1:
+                        key = root + high_off
+                    else:
+                        key = root + mid_off
+                elif ku_idx == 1:
+                    if i == 0:
+                        key = root + mid_off
+                    elif i < n - 2:
+                        key = root + climax_off
+                    elif i == n - 2:
+                        key = root + high_off
+                    else:
+                        key = root + mid_off
+                else:
+                    if i == 0:
+                        key = root + mid_off
+                    elif i < n - 2:
+                        key = root + high_off
+                    elif i == n - 2:
+                        key = root + (low_off if ends_with_n else mid_off)
+                    else:
+                        key = root + low_off
+            else:
+                if ku_idx == 0:
+                    if i == 0:
+                        key = root + low_off
+                    elif i < n - 2:
+                        key = root + climax_off
+                    elif i == n - 2:
+                        key = root + high_off
+                    else:
+                        key = root + mid_off
+                else:
+                    if i == 0:
+                        key = root + mid_off
+                    elif i < n - 2:
+                        key = root + high_off
+                    elif i == n - 2:
+                        key = root + (low_off if ends_with_n else mid_off)
+                    else:
+                        key = root + low_off
+
+            # --- 拍・伸長・余韻設計 ---
+            role = "normal"
+            if is_last_ku and is_shimo:
+                if ends_with_n and i == n - 2:
+                    dur = COMPETITIVE_SHIMO_YOIN_N_VOWEL_SEC
+                    role = "shimo_yoin_vowel"
+                elif ends_with_n and i == n - 1:
+                    dur = COMPETITIVE_SHIMO_YOIN_N_CLOSE_SEC
+                    role = "shimo_yoin_n"
+                elif not ends_with_n and i == n - 1:
+                    dur = COMPETITIVE_SHIMO_YOIN_SEC
+                    role = "shimo_yoin"
+                elif not ends_with_n and i == n - 2:
+                    dur = COMPETITIVE_KU5_PENULT_SEC
+                    role = "pre_yoin"
+                else:
+                    dur = normal_dur
+            elif is_last_ku and not is_shimo:
+                if ends_with_n and i == n - 2:
+                    dur = COMPETITIVE_KU3_TAIL_N_VOWEL_SEC
+                    role = "kami_tail_vowel"
+                elif ends_with_n and i == n - 1:
+                    dur = COMPETITIVE_KU3_TAIL_N_CLOSE_SEC
+                    role = "kami_tail_n"
+                elif not ends_with_n and i == n - 1:
+                    dur = COMPETITIVE_KU3_TAIL_SEC
+                    role = "kami_tail"
+                elif not ends_with_n and i == n - 2:
+                    dur = COMPETITIVE_KU3_PENULT_SEC
+                    role = "ku3_lift"
+                else:
+                    dur = normal_dur
+            else:
+                if is_first_ku and not is_shimo and i == 0:
+                    dur = COMPETITIVE_KIMARIJI_HEAD_SEC
+                    role = "kimariji_head"
+                elif ends_with_n and i == n - 2:
+                    dur = COMPETITIVE_KU_END_N_VOWEL_SEC
+                    role = "ku_end_vowel"
+                elif ends_with_n and i == n - 1:
+                    dur = COMPETITIVE_KU_END_N_CLOSE_SEC
+                    role = "ku_end_n"
+                elif not ends_with_n and i == n - 1:
+                    if not is_shimo and ku_idx == 0:
+                        dur = COMPETITIVE_KU1_END_SEC
+                    elif not is_shimo:
+                        dur = COMPETITIVE_KU2_END_SEC
+                    else:
+                        dur = COMPETITIVE_KU4_END_SEC
+                    role = "ku_end"
+                else:
+                    dur = normal_dur
+
+            notes.append({"key": key, "frame_length": sec_to_sing_frames(dur), "lyric": mora})
+            note_meta.append({"role": role, "key": key, "dur_sec": dur})
+
+        if ku_idx < len(tts_kus) - 1:
+            if not is_shimo:
+                p_sec = COMPETITIVE_PAUSE_KU1_TO_KU2_SEC if ku_idx == 0 else COMPETITIVE_PAUSE_KU2_TO_KU3_SEC
+            else:
+                p_sec = COMPETITIVE_PAUSE_SHIMO_SEC
+            pause_secs.append(p_sec)
+            notes.append({"key": None, "frame_length": sec_to_sing_frames(p_sec), "lyric": ""})
+            note_meta.append({"role": "pause"})
+
+    notes.append({"key": None, "frame_length": sec_to_sing_frames(COMPETITIVE_TAIL_SILENCE_SEC), "lyric": ""})
+    note_meta.append({"role": "tail_sil"})
+    return {"notes": notes}, note_meta, expected_moras_all, sing_moras_all, pause_secs
+
+
+def refine_competitive_frame_query(
+    fq: dict[str, Any],
+    notes: list[dict[str, Any]],
+    note_meta: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """93.75fps の f0・volume を精密整形：長余韻のビブラート抑制と自然な息のフェード減衰。"""
+    f0 = [float(x) for x in fq["f0"]]
+    vol = [float(x) for x in fq["volume"]]
+    n_frames = len(f0)
+
+    total_note_frames = sum(int(n["frame_length"]) for n in notes)
+    scale = n_frames / float(total_note_frames) if total_note_frames > 0 else 1.0
+
+    cursor = 0
+    for note, meta in zip(notes, note_meta):
+        fl = int(round(int(note["frame_length"]) * scale))
+        start = min(cursor, n_frames)
+        end = min(cursor + fl, n_frames)
+        cursor += fl
+        role = str(meta["role"])
+        span = end - start
+        if span <= 4:
+            continue
+
+        if role in (
+            "shimo_yoin",
+            "shimo_yoin_vowel",
+            "shimo_yoin_n",
+            "kami_tail",
+            "kami_tail_vowel",
+            "kami_tail_n",
+        ):
+            target_hz = 440.0 * (2.0 ** ((int(meta["key"]) - 69) / 12.0))
+            attack_end = start + max(4, int(span * 0.14))
+            for idx in range(attack_end, end):
+                if f0[idx] > 1.0:
+                    t = (idx - attack_end) / max(1.0, float(end - attack_end - 1))
+                    sag = 2.0 ** (-0.18 * (t ** 2) / 12.0)
+                    f0[idx] = 0.25 * f0[idx] + 0.75 * (target_hz * sag)
+
+        if role == "shimo_yoin":
+            hold_end = start + int(span * 0.54)
+            for idx in range(hold_end, end):
+                t = (idx - hold_end) / max(1.0, float(end - hold_end - 1))
+                gain = 0.18 + 0.82 * 0.5 * (1.0 + math.cos(math.pi * t))
+                vol[idx] *= gain
+        elif role == "shimo_yoin_vowel":
+            hold_end = start + int(span * 0.65)
+            for idx in range(hold_end, end):
+                t = (idx - hold_end) / max(1.0, float(end - hold_end - 1))
+                gain = 0.74 + 0.26 * 0.5 * (1.0 + math.cos(math.pi * t))
+                vol[idx] *= gain
+        elif role == "shimo_yoin_n":
+            for idx in range(start, end):
+                t = (idx - start) / max(1.0, float(end - start - 1))
+                gain = 0.16 + 0.68 * 0.5 * (1.0 + math.cos(math.pi * t))
+                vol[idx] *= gain
+        elif role in ("kami_tail", "kami_tail_n"):
+            hold_end = start + int(span * 0.48)
+            for idx in range(hold_end, end):
+                t = (idx - hold_end) / max(1.0, float(end - hold_end - 1))
+                gain = 0.26 + 0.74 * 0.5 * (1.0 + math.cos(math.pi * t))
+                vol[idx] *= gain
+
+    refined = dict(fq)
+    refined["f0"] = f0
+    refined["volume"] = vol
+    refined["volumeScale"] = DEFAULT_VOLUME_SCALE
+    refined["outputSamplingRate"] = OUTPUT_SAMPLING_RATE
+    refined["outputStereo"] = False
+    return refined
+
+
+def build_competitive_query(
+    client: VoicevoxClient,
+    spec: ClipSpec,
+    root_midi: int,
+    teacher_speaker_id: int,
+    clip_override: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """競技リズム（VOICEVOX ハミング）用 FrameAudioQuery と音素・モーラ監査情報を構築する。"""
+    score, note_meta, expected_moras, sing_moras, pause_secs = build_competitive_score(
+        spec, root_midi, clip_override=clip_override
+    )
+    clip_status, clip_diffs = compare_moras(expected_moras, sing_moras)
+    if clip_status == "mismatch":
+        raise RuntimeError(
+            f"[competitive:{spec.clip_id}] 歌唱モーラ検証失敗: "
+            f"expected={''.join(expected_moras)!r}, actual={''.join(sing_moras)!r}, diffs={clip_diffs}"
+        )
+
+    fq = client.sing_frame_audio_query(score, teacher_speaker_id)
+    fq = refine_competitive_frame_query(fq, score["notes"], note_meta)
+
+    actual_phonemes = [
+        str(p["phoneme"]) for p in fq.get("phonemes", []) if str(p.get("phoneme", "")) != "pau"
+    ]
+    expected_phonemes = expected_phonemes_for_moras(sing_moras)
+    if actual_phonemes != expected_phonemes:
+        raise RuntimeError(
+            f"[competitive:{spec.clip_id}] 音素列不一致: "
+            f"expected={expected_phonemes}, actual={actual_phonemes}"
+        )
+
+    ku_statuses: list[str] = []
+    strategies: list[str] = []
+    for tts_ku in spec.tts_reading:
+        ku_exp = hiragana_to_expected_moras(tts_ku)
+        ku_sing = hiragana_to_expected_moras(apply_competitive_long_o(spec.clip_id, tts_ku))
+        ku_st, _ = compare_moras(ku_exp, ku_sing)
+        ku_statuses.append(ku_st)
+        strategies.append(
+            "sing_humming_phonetic_long_o" if ku_st == "phonetic_long_o" else "sing_humming_direct"
+        )
+
+    mora_info = {
+        "source_strategies_per_ku": strategies,
+        "ku_match_statuses": ku_statuses,
+        "expected_katakana": "".join(expected_moras),
+        "actual_moras": "".join(sing_moras),
+        "mora_count": len(sing_moras),
+        "mora_match_status": clip_status,
+        "mora_diffs": clip_diffs,
+        "phoneme_count": len(actual_phonemes),
+        "root_midi": int((clip_override or {}).get("root_midi", root_midi)),
+        "pause_mora_lengths_query_sec": pause_secs,
+        "pause_mora_lengths_effective_sec": pause_secs,
+        "pre_phoneme_effective_sec": COMPETITIVE_LEAD_SILENCE_SEC,
+        "post_phoneme_effective_sec": COMPETITIVE_TAIL_SILENCE_SEC,
+    }
+    return fq, mora_info
+
+
 def compute_active_speech_gain_db(wav_path: Path) -> tuple[float, float]:
     """
     16-bit PCM WAV から無音区間（<-40 dBFS）を除いた発話区間 RMS を厳密算出し、
@@ -739,8 +1155,8 @@ def encode_wav_to_ogg_opus(wav_bytes: bytes, out_ogg: Path, bitrate: str) -> Non
         fade_start = max(0.0, wav_dur - fade_dur)
         af = (
             f"volume={gain_db:.3f}dB,"
-            f"alimiter=limit={LIMITER_CEILING_LINEAR}:attack=3:release=50:level=false,"
             f"aresample={OPUS_SAMPLE_RATE},"
+            f"alimiter=limit={LIMITER_CEILING_LINEAR}:attack=3:release=50:level=false,"
             f"afade=t=out:st={fade_start:.4f}:d={fade_dur:.4f},"
             f"apad=pad_dur=0.05,"
             f"asetpts=PTS-STARTPTS"
@@ -778,7 +1194,11 @@ def encode_wav_to_ogg_opus(wav_bytes: bytes, out_ogg: Path, bitrate: str) -> Non
             raise RuntimeError(f"ffmpeg opus encode failed for {out_ogg.name}: {p2.stderr}")
 
 
-def inspect_ogg_file(ogg_path: Path) -> dict[str, Any]:
+def inspect_ogg_file(
+    ogg_path: Path,
+    style: str = "polite",
+    part: str = "kami",
+) -> dict[str, Any]:
     """ffprobe + volumedetect + silencedetect で単体音声ファイルの品質を完全計測する。"""
     if not ogg_path.is_file():
         raise RuntimeError(f"音声ファイルが存在しません: {ogg_path}")
@@ -868,7 +1288,16 @@ def inspect_ogg_file(ogg_path: Path) -> dict[str, Any]:
             trailing_silence_sec = round(silence_ends[-1][1], 4)
 
     clipping_free = max_db <= MAX_PEAK_DB
-    duration_ok = MIN_DURATION_SEC <= duration_sec <= MAX_DURATION_SEC
+    if style == "competitive":
+        min_dur = COMPETITIVE_MIN_DURATION_SHIMO_SEC if part == "shimo" else COMPETITIVE_MIN_DURATION_KAMI_SEC
+        max_dur = COMPETITIVE_MAX_DURATION_SHIMO_SEC if part == "shimo" else COMPETITIVE_MAX_DURATION_KAMI_SEC
+        max_lead = COMPETITIVE_MAX_LEADING_SILENCE_SEC
+    else:
+        min_dur = MIN_DURATION_SEC
+        max_dur = MAX_DURATION_SEC
+        max_lead = 0.50
+
+    duration_ok = min_dur <= duration_sec <= max_dur
     volume_ok = MIN_MEAN_DB <= mean_db <= MAX_MEAN_DB
     codec_ok = (
         format_name == "ogg"
@@ -876,7 +1305,7 @@ def inspect_ogg_file(ogg_path: Path) -> dict[str, Any]:
         and channels == 1
         and sample_rate == OPUS_SAMPLE_RATE
     )
-    leading_ok = leading_silence_sec <= 0.50
+    leading_ok = leading_silence_sec <= max_lead
     tail_intact = 0.04 <= trailing_silence_sec <= 1.00
 
     return {
@@ -917,6 +1346,14 @@ def wait_for_voicevox(url: str, timeout_sec: float = 60.0) -> None:
     raise RuntimeError(f"VOICEVOX エンジン起動タイムアウト ({url}): {last_err}")
 
 
+def check_sec_per_mora_ok(spm: float, style: str, part: str) -> bool:
+    if style == "competitive":
+        if part == "shimo":
+            return COMPETITIVE_MIN_SEC_PER_MORA_SHIMO <= spm <= COMPETITIVE_MAX_SEC_PER_MORA_SHIMO
+        return COMPETITIVE_MIN_SEC_PER_MORA_KAMI <= spm <= COMPETITIVE_MAX_SEC_PER_MORA_KAMI
+    return MIN_SEC_PER_MORA_SPEECH <= spm <= MAX_SEC_PER_MORA_SPEECH
+
+
 def compute_mora_audit(records: list[dict[str, Any]]) -> dict[str, Any]:
     exact_cnt = sum(1 for r in records if r["mora_match_status"] == "exact")
     long_o_cnt = sum(1 for r in records if r["mora_match_status"] == "phonetic_long_o")
@@ -927,6 +1364,7 @@ def compute_mora_audit(records: list[dict[str, Any]]) -> dict[str, Any]:
         "unexpected_mismatches": mismatch_cnt,
         "phonetic_long_o_clips": [
             {
+                "style": r.get("style", "polite"),
                 "voice": r["voice"],
                 "clip_id": r["clip_id"],
                 "tts_reading": r["tts_reading"],
@@ -947,7 +1385,7 @@ def compute_audio_audit(records: list[dict[str, Any]]) -> dict[str, Any]:
     means = [r["audio"]["mean_volume_db"] for r in records]
     maxes = [r["audio"]["max_volume_db"] for r in records]
     failed_audio = [
-        f"{r['voice']}/{r['clip_id']}"
+        f"{r.get('style', 'polite')}/{r['voice']}/{r['clip_id']}"
         for r in records
         if not r["audio"]["all_audio_checks_passed"]
     ]
@@ -971,6 +1409,7 @@ def compute_audio_audit(records: list[dict[str, Any]]) -> dict[str, Any]:
 def compute_outliers(records: list[dict[str, Any]]) -> dict[str, Any]:
     def _compact(r: dict[str, Any]) -> dict[str, Any]:
         return {
+            "style": r.get("style", "polite"),
             "voice": r["voice"],
             "clip_id": r["clip_id"],
             "relative_path": r["relative_path"],
@@ -1004,10 +1443,14 @@ def summarize_all(
     vv_version: str,
     cfg: ProsodyConfig,
     dry_run: bool,
+    teacher_credit: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], bool]:
     voices_present = [v for v in VOICE_ORDER if any(r["voice"] == v for r in all_records)]
+    styles_present = [st for st in STYLE_ORDER if any(r.get("style", "polite") == st for r in all_records)]
     voice_summaries: dict[str, Any] = {}
+    style_summaries: dict[str, Any] = {}
     outliers_by_voice: dict[str, Any] = {}
+    outliers_by_bank: dict[str, Any] = {}
 
     total_mora = compute_mora_audit(all_records)
     all_passed = total_mora["unexpected_mismatches"] == 0
@@ -1019,6 +1462,7 @@ def summarize_all(
         vs: dict[str, Any] = {
             "voice_id": v,
             "speaker_id": vm["speaker_id"],
+            "singer_id": vm.get("singer_id", VOICE_PROFILES[v]["singer_id"]),
             "speaker_name": vm["speaker_name"],
             "style_name": vm["style_name"],
             "credit_text": vm["credit_text"],
@@ -1032,13 +1476,51 @@ def summarize_all(
             all_passed = all_passed and len(va["failed_audio_clips"]) == 0
         voice_summaries[v] = vs
 
-    combined_credit = " / ".join(voice_meta_map[v]["credit_text"] for v in voices_present)
+    for st in styles_present:
+        strecs = [r for r in all_records if r.get("style", "polite") == st]
+        ss: dict[str, Any] = {
+            "style": st,
+            "clip_count": len(strecs),
+            "mora_audit": compute_mora_audit(strecs),
+            "by_voice": {},
+        }
+        if has_audio:
+            sa = compute_audio_audit(strecs)
+            ss["audio_audit"] = sa
+            all_passed = all_passed and len(sa["failed_audio_clips"]) == 0
+        for v in voices_present:
+            brecs = [r for r in strecs if r["voice"] == v]
+            if not brecs:
+                continue
+            bank_key = subdir_for_voice_style(v, st)
+            bs: dict[str, Any] = {
+                "bank_dir": bank_key,
+                "clip_count": len(brecs),
+                "mora_audit": compute_mora_audit(brecs),
+            }
+            if has_audio:
+                ba = compute_audio_audit(brecs)
+                bs["audio_audit"] = ba
+                outliers_by_bank[bank_key] = compute_outliers(brecs)
+                all_passed = all_passed and len(ba["failed_audio_clips"]) == 0
+            ss["by_voice"][v] = bs
+        style_summaries[st] = ss
+
+    credit_parts = [voice_meta_map[v]["credit_text"] for v in voices_present]
+    if "competitive" in styles_present:
+        tc = teacher_credit or COMPETITIVE_TEACHER_CREDIT
+        if tc not in credit_parts:
+            credit_parts.append(tc)
+    combined_credit = " / ".join(credit_parts)
+
     summary: dict[str, Any] = {
         "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "voicevox_version": vv_version,
         "mime_type": MIME_TYPE,
         "dry_run": dry_run,
         "voice_count": len(voices_present),
+        "style_count": len(styles_present),
+        "styles": styles_present,
         "total_clip_count": len(all_records),
         "combined_credit_text": combined_credit,
         "prosody_params": {
@@ -1056,7 +1538,26 @@ def summarize_all(
             "opus_bitrate": cfg.opus_bitrate,
             "opus_sample_rate": OPUS_SAMPLE_RATE,
         },
+        "competitive_prosody_params": {
+            "teacher_speaker_id": COMPETITIVE_TEACHER_SPEAKER_ID,
+            "teacher_credit": COMPETITIVE_TEACHER_CREDIT,
+            "sing_fps": VOICEVOX_SING_FPS,
+            "scale_intervals_semitones": list(COMPETITIVE_SCALE_INTERVALS),
+            "root_midi_by_voice": {
+                v: int(VOICE_PROFILES[v]["competitive_root_midi"]) for v in VOICE_ORDER
+            },
+            "normal_mora_sec": COMPETITIVE_NORMAL_MORA_SEC,
+            "jiamari_mora_sec": COMPETITIVE_JIAMARI_MORA_SEC,
+            "kimariji_head_sec": COMPETITIVE_KIMARIJI_HEAD_SEC,
+            "ku3_tail_sec": COMPETITIVE_KU3_TAIL_SEC,
+            "shimo_yoin_sec": COMPETITIVE_SHIMO_YOIN_SEC,
+            "shimo_yoin_n_vowel_sec": COMPETITIVE_SHIMO_YOIN_N_VOWEL_SEC,
+            "shimo_yoin_n_close_sec": COMPETITIVE_SHIMO_YOIN_N_CLOSE_SEC,
+            "opus_bitrate": cfg.opus_bitrate,
+            "opus_sample_rate": OPUS_SAMPLE_RATE,
+        },
         "voices": voice_summaries,
+        "by_style": style_summaries,
         "mora_audit": total_mora,
     }
 
@@ -1068,19 +1569,39 @@ def summarize_all(
         outliers = {
             "overall": compute_outliers(all_records),
             "by_voice": outliers_by_voice,
+            "by_bank": outliers_by_bank,
         }
 
     summary["all_checks_passed"] = all_passed
     return summary, outliers, all_passed
 
 
+def resolve_engine_executable(raw_pattern: str) -> str:
+    """環境変数・ワイルドカードを含む run.exe パス指定を実行ファイルパスへ解決する。"""
+    expanded = os.path.expandvars(raw_pattern)
+    if os.path.isfile(expanded):
+        return expanded
+    matches = sorted(glob.glob(expanded))
+    for cand in matches:
+        if os.path.isfile(cand):
+            return cand
+    raise RuntimeError("指定された --launch-engine パターンに一致する run.exe が見つかりませんでした")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="五色百人一首 詠み人（四国めたん＋ずんだもん 計404クリップ）VOICEVOX 音声ベイク＆全数監査"
+        description="五色百人一首 詠み人（四国めたん＋ずんだもん × 丁寧/競技 計808クリップ）VOICEVOX 音声ベイク＆全数監査"
     )
     parser.add_argument("--url", default="http://127.0.0.1:50021", help="VOICEVOX Engine URL")
     parser.add_argument(
-        "--launch-engine", default=None, help="一時起動する VOICEVOX run.exe のパス（終了時に自動停止）"
+        "--launch-engine",
+        default=None,
+        help="一時起動する VOICEVOX run.exe のパスまたはワイルドカード（終了時に自動停止）",
+    )
+    parser.add_argument(
+        "--style",
+        default="all",
+        help="対象スタイル（polite | competitive | all、既定: all）",
     )
     parser.add_argument(
         "--voices",
@@ -1091,30 +1612,30 @@ def main() -> int:
         "--speaker-id",
         type=int,
         default=None,
-        help="単一話者実行時に VOICEVOX 話者スタイルIDを上書き指定",
+        help="単一話者実行時に VOICEVOX トーク話者スタイルIDを上書き指定",
     )
-    parser.add_argument("--speed-scale", type=float, default=DEFAULT_SPEED_SCALE, help="話速ベース倍率")
-    parser.add_argument("--pitch-scale", type=float, default=DEFAULT_PITCH_SCALE, help="音高オフセット")
+    parser.add_argument("--speed-scale", type=float, default=DEFAULT_SPEED_SCALE, help="丁寧読み 話速ベース倍率")
+    parser.add_argument("--pitch-scale", type=float, default=DEFAULT_PITCH_SCALE, help="丁寧読み 音高オフセット")
     parser.add_argument(
-        "--intonation-scale", type=float, default=DEFAULT_INTONATION_SCALE, help="抑揚スケール"
-    )
-    parser.add_argument(
-        "--pause-kami", type=float, default=DEFAULT_PAUSE_MORA_KAMI_QUERY_SEC, help="上の句 句間 pause_mora 秒数"
+        "--intonation-scale", type=float, default=DEFAULT_INTONATION_SCALE, help="丁寧読み 抑揚スケール"
     )
     parser.add_argument(
-        "--pause-shimo", type=float, default=DEFAULT_PAUSE_MORA_SHIMO_QUERY_SEC, help="下の句 句間 pause_mora 秒数"
+        "--pause-kami", type=float, default=DEFAULT_PAUSE_MORA_KAMI_QUERY_SEC, help="丁寧読み 上の句 句間 pause_mora 秒数"
     )
     parser.add_argument(
-        "--post-kami", type=float, default=DEFAULT_POST_PHONEME_LENGTH_KAMI, help="上の句 末尾余韻秒数"
+        "--pause-shimo", type=float, default=DEFAULT_PAUSE_MORA_SHIMO_QUERY_SEC, help="丁寧読み 下の句 句間 pause_mora 秒数"
     )
     parser.add_argument(
-        "--post-shimo", type=float, default=DEFAULT_POST_PHONEME_LENGTH_SHIMO, help="下の句 末尾余韻秒数"
+        "--post-kami", type=float, default=DEFAULT_POST_PHONEME_LENGTH_KAMI, help="丁寧読み 上の句 末尾余韻秒数"
     )
-    parser.add_argument("--bitrate", default=DEFAULT_OPUS_BITRATE, help="Opus ビットレート (例: 40k, 48k)")
+    parser.add_argument(
+        "--post-shimo", type=float, default=DEFAULT_POST_PHONEME_LENGTH_SHIMO, help="丁寧読み 下の句 末尾余韻秒数"
+    )
+    parser.add_argument("--bitrate", default=DEFAULT_OPUS_BITRATE, help="Opus ビットレート (例: 32k, 40k, 48k)")
     parser.add_argument("--overrides", default=None, help="特定クリップの読み/韻律個別上書き JSON パス")
     parser.add_argument("--out-dir", default=str(AUDIO_OUT_ROOT), help="音声出力ルートディレクトリ")
     parser.add_argument("--audit-out", default=str(AUDIT_JSON_PATH), help="監査 JSON 出力パス")
-    parser.add_argument("--dry-run-audit", action="store_true", help="VOICEVOX 発音モーラ検証のみ実行（音声未出力）")
+    parser.add_argument("--dry-run-audit", action="store_true", help="VOICEVOX 発音モーラ/音素検証のみ実行（音声未出力）")
     parser.add_argument("--verify-only", action="store_true", help="既存 OGG ファイルの ffprobe/波形検証のみ実行")
     parser.add_argument(
         "--only",
@@ -1128,6 +1649,7 @@ def main() -> int:
     args = parser.parse_args()
 
     selected_voices = parse_voices_arg(args.voices)
+    selected_styles = parse_style_arg(args.style)
     if args.speaker_id is not None and len(selected_voices) != 1:
         raise RuntimeError("--speaker-id 上書きは --voices で1話者のみ指定したときに利用してください")
 
@@ -1158,40 +1680,64 @@ def main() -> int:
         specs = all_specs
 
     if args.verify_only:
-        tasks = [(v, s) for v in selected_voices for s in specs]
-        print(f"[verify-only] {len(tasks)} ファイルを検証中 ({out_root}, voices={selected_voices})...")
+        tasks = [(st, v, s) for st in selected_styles for v in selected_voices for s in specs]
+        print(
+            f"[verify-only] {len(tasks)} ファイルを検証中 "
+            f"(styles={selected_styles}, voices={selected_voices})..."
+        )
 
-        def _inspect_pair(pair: tuple[str, ClipSpec]) -> tuple[str, str, dict[str, Any]]:
-            v, s = pair
-            metrics = inspect_ogg_file(out_root / v / s.filename)
+        def _inspect_triple(triple: tuple[str, str, ClipSpec]) -> tuple[str, str, str, dict[str, Any]]:
+            st, v, s = triple
+            subdir = subdir_for_voice_style(v, st)
+            metrics = inspect_ogg_file(out_root / subdir / s.filename, style=st, part=s.part)
             mora_cnt = sum(len(hiragana_to_expected_moras(ku)) for ku in s.tts_reading)
-            pause_cnt = 2 if s.part == "kami" else 1
-            pause_sec = cfg.pause_kami_query_sec if s.part == "kami" else cfg.pause_shimo_query_sec
-            post_sec = cfg.post_phoneme_kami if s.part == "kami" else cfg.post_phoneme_shimo
-            non_speech = (cfg.pre_phoneme_length + post_sec + pause_cnt * pause_sec) / cfg.speed_scale
+            if st == "competitive":
+                pause_total = (
+                    (COMPETITIVE_PAUSE_KU1_TO_KU2_SEC + COMPETITIVE_PAUSE_KU2_TO_KU3_SEC)
+                    if s.part == "kami"
+                    else COMPETITIVE_PAUSE_SHIMO_SEC
+                )
+                non_speech = COMPETITIVE_LEAD_SILENCE_SEC + COMPETITIVE_TAIL_SILENCE_SEC + pause_total
+            else:
+                pause_cnt = 2 if s.part == "kami" else 1
+                pause_sec = cfg.pause_kami_query_sec if s.part == "kami" else cfg.pause_shimo_query_sec
+                post_sec = cfg.post_phoneme_kami if s.part == "kami" else cfg.post_phoneme_shimo
+                non_speech = (cfg.pre_phoneme_length + post_sec + pause_cnt * pause_sec) / cfg.speed_scale
             speech_dur = max(0.1, float(metrics["duration_sec"]) - non_speech)
             spm = round(speech_dur / mora_cnt, 4)
-            spm_ok = MIN_SEC_PER_MORA_SPEECH <= spm <= MAX_SEC_PER_MORA_SPEECH
+            spm_ok = check_sec_per_mora_ok(spm, st, s.part)
             metrics["sec_per_mora_speech"] = spm
             metrics["sec_per_mora_ok"] = spm_ok
             metrics["all_audio_checks_passed"] = bool(metrics["all_audio_checks_passed"] and spm_ok)
-            return v, s.clip_id, metrics
+            return st, subdir, s.clip_id, metrics
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as ex:
-            results = list(ex.map(_inspect_pair, tasks))
-        failed = [(f"{v}/{cid}", r) for v, cid, r in results if not r["all_audio_checks_passed"]]
-        total_bytes = sum(r["bytes"] for _, _, r in results)
-        durs = [r["duration_sec"] for _, _, r in results]
-        spms = [r["sec_per_mora_speech"] for _, _, r in results]
-        means = [r["mean_volume_db"] for _, _, r in results]
-        maxes = [r["max_volume_db"] for _, _, r in results]
+            results = list(ex.map(_inspect_triple, tasks))
+        failed = [(f"{sub}/{cid}", r) for _, sub, cid, r in results if not r["all_audio_checks_passed"]]
+        total_bytes = sum(r["bytes"] for _, _, _, r in results)
+        durs = [r["duration_sec"] for _, _, _, r in results]
+        spms = [r["sec_per_mora_speech"] for _, _, _, r in results]
+        means = [r["mean_volume_db"] for _, _, _, r in results]
+        maxes = [r["max_volume_db"] for _, _, _, r in results]
         print(
-            f"[verify-only] 完了: {len(results)} files, total={total_bytes / (1024 * 1024):.3f} MB, "
+            f"[verify-only] 完了: {len(results)} files, total={total_bytes / (1024 * 1024):.3f} MiB, "
             f"duration={min(durs):.2f}s..{max(durs):.2f}s, "
             f"sec/mora={min(spms):.4f}..{max(spms):.4f}, "
             f"mean_vol={min(means):.1f}..{max(means):.1f}dB, max_peak={max(maxes):.1f}dB, "
             f"failed={len(failed)}"
         )
+        for st in selected_styles:
+            st_res = [r for s_key, _, _, r in results if s_key == st]
+            if not st_res:
+                continue
+            sb = sum(r["bytes"] for r in st_res)
+            sd = [r["duration_sec"] for r in st_res]
+            sm = [r["mean_volume_db"] for r in st_res]
+            sx = [r["max_volume_db"] for r in st_res]
+            print(
+                f"  [{st}] {len(st_res)} files, {sb / (1024 * 1024):.3f} MiB, "
+                f"dur={min(sd):.2f}s..{max(sd):.2f}s, mean={min(sm):.1f}..{max(sm):.1f}dB, peak={max(sx):.1f}dB"
+            )
         if failed:
             for key, r in failed[:15]:
                 print("  FAILED:", key, r)
@@ -1201,12 +1747,13 @@ def main() -> int:
     engine_proc: subprocess.Popen[bytes] | None = None
     try:
         if args.launch_engine:
+            engine_exe = resolve_engine_executable(args.launch_engine)
             parsed = urllib.parse.urlparse(args.url)
             host = parsed.hostname or "127.0.0.1"
             port = str(parsed.port or 50021)
-            print(f"[engine] 起動中: {args.launch_engine} ({host}:{port})")
+            print(f"[engine] VOICEVOX エンジンを起動中 ({host}:{port})...")
             engine_proc = subprocess.Popen(
-                [args.launch_engine, "--host", host, "--port", port, "--output_log_utf8"],
+                [engine_exe, "--host", host, "--port", port, "--output_log_utf8"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -1217,10 +1764,26 @@ def main() -> int:
         client = VoicevoxClient(args.url)
         vv_version = ""
         voice_meta_map: dict[str, dict[str, Any]] = {}
+        teacher_credit: str | None = None
+
+        if "competitive" in selected_styles:
+            vv_version, t_name, t_style, teacher_credit = client.resolve_singer(
+                COMPETITIVE_TEACHER_SPEAKER_ID
+            )
+            if t_name != COMPETITIVE_TEACHER_EXPECTED_NAME or t_style != COMPETITIVE_TEACHER_EXPECTED_STYLE:
+                raise RuntimeError(
+                    f"競技リズム教師モデル不一致: expected=({COMPETITIVE_TEACHER_EXPECTED_NAME}, "
+                    f"{COMPETITIVE_TEACHER_EXPECTED_STYLE}), actual=({t_name}, {t_style})"
+                )
+            print(
+                f"[voicevox] v{vv_version} | 競技リズム教師: {t_name} ({t_style}, id={COMPETITIVE_TEACHER_SPEAKER_ID}) "
+                f"| {teacher_credit}"
+            )
 
         for v in selected_voices:
             prof = VOICE_PROFILES[v]
             sid = args.speaker_id if args.speaker_id is not None else int(prof["speaker_id"])
+            singer_id = int(prof["singer_id"])
             vv_version, sname, style_name, credit = client.resolve_speaker(sid)
             if args.speaker_id is None and (
                 sname != prof["expected_speaker_name"] or style_name != prof["expected_style_name"]
@@ -1229,80 +1792,121 @@ def main() -> int:
                     f"話者不一致 ({v}): expected=({prof['expected_speaker_name']}, {prof['expected_style_name']}), "
                     f"actual=({sname}, {style_name})"
                 )
+            if "competitive" in selected_styles:
+                _, sg_name, sg_style, _ = client.resolve_singer(singer_id)
+                if sg_name != prof["expected_speaker_name"] or sg_style != prof["expected_style_name"]:
+                    raise RuntimeError(
+                        f"ハミング話者不一致 ({v}): expected=({prof['expected_speaker_name']}, "
+                        f"{prof['expected_style_name']}), actual=({sg_name}, {sg_style})"
+                    )
             voice_meta_map[v] = {
                 "voice_id": v,
                 "speaker_id": sid,
+                "singer_id": singer_id,
                 "speaker_name": sname,
                 "style_name": style_name,
                 "credit_text": credit,
             }
             print(
-                f"[voicevox] v{vv_version} | voice={v} | 話者: {sname} ({style_name}, id={sid}) "
-                f"| {credit} | speed={cfg.speed_scale}, intonation={cfg.intonation_scale}, "
-                f"pause=({cfg.pause_kami_query_sec}/{cfg.pause_shimo_query_sec}), bitrate={cfg.opus_bitrate}"
+                f"[voicevox] v{vv_version} | voice={v} | 話者: {sname} ({style_name}, "
+                f"talk={sid}, humming={singer_id}) | {credit} | styles={selected_styles} | bitrate={cfg.opus_bitrate}"
             )
 
         t0 = time.time()
         new_records: list[dict[str, Any]] = []
         encode_futures: list[tuple[int, concurrent.futures.Future[dict[str, Any]]]] = []
-        total_jobs = len(selected_voices) * len(specs)
+        total_jobs = len(selected_styles) * len(selected_voices) * len(specs)
         done_jobs = 0
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-            for v in selected_voices:
-                sid = int(voice_meta_map[v]["speaker_id"])
-                template_query = client.audio_query_template(sid)
-                voice_dir = out_root / v
+            for st in selected_styles:
+                for v in selected_voices:
+                    sid = int(voice_meta_map[v]["speaker_id"])
+                    singer_id = int(voice_meta_map[v]["singer_id"])
+                    root_midi = int(VOICE_PROFILES[v]["competitive_root_midi"])
+                    template_query = client.audio_query_template(sid) if st == "polite" else None
+                    subdir = subdir_for_voice_style(v, st)
+                    voice_dir = out_root / subdir
 
-                for spec in specs:
-                    clip_ov = overrides.get(f"{v}/{spec.clip_id}", overrides.get(spec.clip_id))
-                    query, mora_info = build_clip_query(
-                        client, template_query, spec, sid, cfg, clip_override=clip_ov
-                    )
-                    rel_path = f"{v}/{spec.filename}"
-                    rec: dict[str, Any] = {
-                        "voice": v,
-                        "clip_id": spec.clip_id,
-                        "filename": spec.filename,
-                        "relative_path": rel_path,
-                        "target": (
-                            {
-                                "kind": "poem",
-                                "voice": v,
-                                "poemId": spec.poem_id,
-                                "part": spec.part,
-                            }
-                            if spec.target_kind == "poem"
-                            else {"kind": "joka", "voice": v, "part": spec.part}
-                        ),
-                        "color": spec.color,
-                        "kanji": list(spec.kanji),
-                        "modern_kana": list(spec.modern_kana),
-                        "tts_reading": list(spec.tts_reading),
-                        **mora_info,
-                    }
-                    new_records.append(rec)
+                    for spec in specs:
+                        clip_ov = overrides.get(
+                            f"{subdir}/{spec.clip_id}",
+                            overrides.get(f"{v}/{spec.clip_id}", overrides.get(spec.clip_id)),
+                        )
+                        if st == "polite":
+                            assert template_query is not None
+                            query, mora_info = build_clip_query(
+                                client, template_query, spec, sid, cfg, clip_override=clip_ov
+                            )
+                        else:
+                            query, mora_info = build_competitive_query(
+                                client,
+                                spec,
+                                root_midi,
+                                COMPETITIVE_TEACHER_SPEAKER_ID,
+                                clip_override=clip_ov,
+                            )
 
-                    if not args.dry_run_audit:
-                        wav_bytes = client.synthesis(query, sid)
-                        out_ogg = voice_dir / spec.filename
+                        rel_path = f"{subdir}/{spec.filename}"
+                        rec: dict[str, Any] = {
+                            "style": st,
+                            "voice": v,
+                            "clip_id": spec.clip_id,
+                            "filename": spec.filename,
+                            "relative_path": rel_path,
+                            "target": (
+                                {
+                                    "kind": "poem",
+                                    "voice": v,
+                                    "style": st,
+                                    "poemId": spec.poem_id,
+                                    "part": spec.part,
+                                }
+                                if spec.target_kind == "poem"
+                                else {"kind": "joka", "voice": v, "style": st, "part": spec.part}
+                            ),
+                            "color": spec.color,
+                            "kanji": list(spec.kanji),
+                            "modern_kana": list(spec.modern_kana),
+                            "tts_reading": list(spec.tts_reading),
+                            **mora_info,
+                        }
+                        new_records.append(rec)
 
-                        def _encode_and_inspect(wb: bytes, path: Path, br: str) -> dict[str, Any]:
-                            encode_wav_to_ogg_opus(wb, path, br)
-                            return inspect_ogg_file(path)
+                        if not args.dry_run_audit:
+                            if st == "polite":
+                                wav_bytes = client.synthesis(query, sid)
+                            else:
+                                wav_bytes = client.frame_synthesis(query, singer_id)
+                            out_ogg = voice_dir / spec.filename
 
-                        fut = pool.submit(_encode_and_inspect, wav_bytes, out_ogg, cfg.opus_bitrate)
-                        encode_futures.append((len(new_records) - 1, fut))
+                            def _encode_and_inspect(
+                                wb: bytes, path: Path, br: str, style_arg: str, part_arg: str
+                            ) -> dict[str, Any]:
+                                encode_wav_to_ogg_opus(wb, path, br)
+                                return inspect_ogg_file(path, style=style_arg, part=part_arg)
 
-                    done_jobs += 1
-                    if done_jobs % 25 == 0 or done_jobs == total_jobs:
-                        elapsed = time.time() - t0
-                        mode = "dry-run" if args.dry_run_audit else "synth"
-                        print(f"[{mode}] {done_jobs}/{total_jobs} 完了 ({v}/{spec.clip_id}, {elapsed:.1f}s)")
+                            fut = pool.submit(
+                                _encode_and_inspect,
+                                wav_bytes,
+                                out_ogg,
+                                cfg.opus_bitrate,
+                                st,
+                                spec.part,
+                            )
+                            encode_futures.append((len(new_records) - 1, fut))
+
+                        done_jobs += 1
+                        if done_jobs % 25 == 0 or done_jobs == total_jobs:
+                            elapsed = time.time() - t0
+                            mode = "dry-run" if args.dry_run_audit else "synth"
+                            print(f"[{mode}] {done_jobs}/{total_jobs} 完了 ({subdir}/{spec.clip_id}, {elapsed:.1f}s)")
 
             for rec_idx, fut in encode_futures:
                 audio_metrics = fut.result()
                 rec = new_records[rec_idx]
+                rec_style = str(rec.get("style", "polite"))
+                rec_part = str(rec["target"]["part"])
                 dur = float(audio_metrics["duration_sec"])
                 mora_cnt = int(rec["mora_count"])
                 non_speech = (
@@ -1312,7 +1916,7 @@ def main() -> int:
                 )
                 speech_dur = max(0.1, dur - non_speech)
                 spm_speech = round(speech_dur / mora_cnt, 4)
-                spm_ok = MIN_SEC_PER_MORA_SPEECH <= spm_speech <= MAX_SEC_PER_MORA_SPEECH
+                spm_ok = check_sec_per_mora_ok(spm_speech, rec_style, rec_part)
                 rec["audio"] = {
                     **audio_metrics,
                     "speech_duration_est_sec": round(speech_dur, 4),
@@ -1324,10 +1928,14 @@ def main() -> int:
                     ),
                 }
 
-        # 部分再ベイク（--only または単一 --voices）時は既存の監査 JSON にマージして404本整合を維持
+        # 部分再ベイク（--only / 単一 --voices / 単一 --style）時は既存監査 JSON とマージし全808本整合を維持
         final_records = new_records
         merged_voice_meta = dict(voice_meta_map)
-        is_partial = bool(args.only) or set(selected_voices) != set(VOICE_ORDER)
+        is_partial = (
+            bool(args.only)
+            or set(selected_voices) != set(VOICE_ORDER)
+            or set(selected_styles) != set(STYLE_ORDER)
+        )
         if is_partial and not args.dry_run_audit and audit_out.is_file():
             existing = json.loads(audit_out.read_text(encoding="utf-8"))
             for v, vs in existing.get("summary", {}).get("voices", {}).items():
@@ -1335,28 +1943,39 @@ def main() -> int:
                     merged_voice_meta[v] = {
                         "voice_id": v,
                         "speaker_id": vs["speaker_id"],
+                        "singer_id": vs.get("singer_id", VOICE_PROFILES[v]["singer_id"]),
                         "speaker_name": vs["speaker_name"],
                         "style_name": vs["style_name"],
                         "credit_text": vs["credit_text"],
                     }
-            existing_map = {
-                (r["voice"], r["clip_id"]): r
-                for r in existing.get("clips", [])
-                if "voice" in r
-            }
+            existing_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+            for r in existing.get("clips", []):
+                if "voice" in r and "clip_id" in r:
+                    r_style = str(r.get("style", "polite"))
+                    if "style" not in r:
+                        r = {**r, "style": r_style}
+                        if isinstance(r.get("target"), dict) and "style" not in r["target"]:
+                            r["target"] = {**r["target"], "style": r_style}
+                    existing_map[(r_style, r["voice"], r["clip_id"])] = r
             for r in new_records:
-                existing_map[(r["voice"], r["clip_id"])] = r
+                existing_map[(str(r.get("style", "polite")), r["voice"], r["clip_id"])] = r
             ordered = [
-                existing_map[(v, s.clip_id)]
+                existing_map[(st, v, s.clip_id)]
+                for st in STYLE_ORDER
                 for v in VOICE_ORDER
                 for s in all_specs
-                if (v, s.clip_id) in existing_map
+                if (st, v, s.clip_id) in existing_map
             ]
             if ordered:
                 final_records = ordered
 
         summary, outliers, all_passed = summarize_all(
-            final_records, merged_voice_meta, vv_version, cfg, args.dry_run_audit
+            final_records,
+            merged_voice_meta,
+            vv_version,
+            cfg,
+            args.dry_run_audit,
+            teacher_credit=teacher_credit,
         )
 
         if not args.dry_run_audit or not is_partial:
@@ -1370,7 +1989,11 @@ def main() -> int:
                 json.dumps(audit_payload, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
-            print(f"[audit] 書き出し完了: {audit_out}")
+            try:
+                disp_audit = str(audit_out.resolve().relative_to(REPO_ROOT)).replace("\\", "/")
+            except ValueError:
+                disp_audit = audit_out.name
+            print(f"[audit] 書き出し完了: {disp_audit}")
 
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0 if all_passed else 1

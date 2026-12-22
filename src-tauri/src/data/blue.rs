@@ -24,6 +24,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ながながしよを", "ひとりかもねん"],
             tts_reading: ["ながながしよを", "ひとりかもねん"],
         },
+        modern_translation: "山鳥の垂れ下がった長い尾のように、果てしなく長い秋の夜を、今宵もたった独りで明かすのだろうか。",
     },
     PoemSeed {
         id: 5,
@@ -43,6 +44,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["こえきくときぞ", "あきはかなしき"],
             tts_reading: ["こえきくときぞ", "あきわかなしき"],
         },
+        modern_translation: "奥山で散り敷いた紅葉を踏み分けながら鳴く鹿の声を聞くときこそ、秋はとりわけもの悲しく感じられる。",
     },
     PoemSeed {
         id: 6,
@@ -62,6 +64,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["しろきをみれば", "よぞふけにける"],
             tts_reading: ["しろきをみれば", "よぞふけにける"],
         },
+        modern_translation: "宮中の階段に降りた霜が、天の川のかささぎの橋のように白く輝くのを見ると、夜もすっかり更けてしまったことよ。",
     },
     PoemSeed {
         id: 12,
@@ -81,6 +84,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["おとめのすがた", "しばしとどめん"],
             tts_reading: ["おとめのすがた", "しばしとどめん"],
         },
+        modern_translation: "空を吹く風よ、雲の通い路を吹き閉ざしておくれ。天女のように美しい舞姫たちの姿を、もう少しここに留めておきたいのだ。",
     },
     PoemSeed {
         id: 14,
@@ -100,6 +104,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["みだれそめにし", "われならなくに"],
             tts_reading: ["みだれそめにし", "われならなくに"],
         },
+        modern_translation: "陸奥の信夫もじずりの乱れ模様のように心が乱れ始めたのは、他の誰のせいでもない、すべてあなたのせいなのに。",
     },
     PoemSeed {
         id: 24,
@@ -119,6 +124,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["もみじのにしき", "かみのまにまに"],
             tts_reading: ["もみじのにしき", "かみのまにまに"],
         },
+        modern_translation: "今度の急な旅では神への捧げ物も用意できなかった。この手向山の錦のように美しい紅葉を、神のお心のままに受け取ってほしい。",
     },
     PoemSeed {
         id: 30,
@@ -138,6 +144,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["あかつきばかり", "うきものはなし"],
             tts_reading: ["あかつきばかり", "うきものわなし"],
         },
+        modern_translation: "白々と残る有明の月のように、あなたが冷たく見えた別れの朝以来、夜明け前ほどつらく切ないものはない。",
     },
     PoemSeed {
         id: 31,
@@ -157,6 +164,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["よしののさとに", "ふれるしらゆき"],
             tts_reading: ["よしののさとに", "ふれるしらゆき"],
         },
+        modern_translation: "ほのぼのと夜が明けるころ、有明の月の光かと見まがうほどに明るく、吉野の里に降り積もっている白雪よ。",
     },
     PoemSeed {
         id: 50,
@@ -176,6 +184,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ながくもがなと", "おもいけるかな"],
             tts_reading: ["ながくもがなと", "おもいけるかな"],
         },
+        modern_translation: "あなたに逢うためなら惜しくないと思っていた命さえ、逢えた今となっては、少しでも長く生きたいと思うようになったことよ。",
     },
     PoemSeed {
         id: 57,
@@ -195,6 +204,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["くもがくれにし", "よわのつきかな"],
             tts_reading: ["くもがくれにし", "よわのつきかな"],
         },
+        modern_translation: "久しぶりにめぐり逢ったのに、それと確かめる間もなく立ち去ってしまった友よ。まるで雲に隠れた夜半の月のようだ。",
     },
     PoemSeed {
         id: 61,
@@ -214,6 +224,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["きょうここのえに", "においぬるかな"],
             tts_reading: ["きょうここのえに", "においぬるかな"],
         },
+        modern_translation: "昔の奈良の都で咲いていた八重桜が、今日はこの九重の宮中で、ひときわ美しく咲き匂っていることよ。",
     },
     PoemSeed {
         id: 62,
@@ -233,6 +244,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["よにおうさかの", "せきはゆるさじ"],
             tts_reading: ["よにおうさかの", "せきわゆるさじ"],
         },
+        modern_translation: "まだ夜深いうちに鶏の鳴きまねをしてだまそうとしても、二人が逢う逢坂の関だけは、決して開けはしない。",
     },
     PoemSeed {
         id: 69,
@@ -252,6 +264,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["たつたのかわの", "にしきなりけり"],
             tts_reading: ["たつたのかわの", "にしきなりけり"],
         },
+        modern_translation: "激しい山風が吹きおろす三室の山の紅葉は、散って流れて、竜田川の水面を彩る美しい錦織りだったのだなあ。",
     },
     PoemSeed {
         id: 70,
@@ -271,6 +284,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["いずこもおなじ", "あきのゆうぐれ"],
             tts_reading: ["いずこもおなじ", "あきのゆうぐれ"],
         },
+        modern_translation: "あまりの寂しさに家から外へ出てあたりを見渡してみたが、どこもかしこも同じように物寂しい秋の夕暮れだった。",
     },
     PoemSeed {
         id: 74,
@@ -290,6 +304,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["はげしかれとは", "いのらぬものを"],
             tts_reading: ["はげしかれとわ", "いのらぬものを"],
         },
+        modern_translation: "つれないあの人が私になびくよう初瀬の観音に祈ったが、初瀬の山おろしよ、お前のようにいっそう冷たく激しくなれとは祈らなかったのに。",
     },
     PoemSeed {
         id: 75,
@@ -309,6 +324,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["あわれことしの", "あきもいぬめり"],
             tts_reading: ["あわれことしの", "あきもいぬめり"],
         },
+        modern_translation: "私を頼りにせよと約束してくださった言葉を命の支えにしてきたが、ああ、願いは叶わぬまま今年の秋も過ぎ去ろうとしている。",
     },
     PoemSeed {
         id: 76,
@@ -328,6 +344,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["くもいにまがう", "おきつしらなみ"],
             tts_reading: ["くもいにまがう", "おきつしらなみ"],
         },
+        modern_translation: "広々とした大海原へ舟を漕ぎ出して見渡すと、遠い空の雲と見分けがつかないほどに、沖の白波が立ち上っている。",
     },
     PoemSeed {
         id: 82,
@@ -347,6 +364,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["うきにたえぬは", "なみだなりけり"],
             tts_reading: ["うきにたえぬわ", "なみだなりけり"],
         },
+        modern_translation: "恋の苦しさに思い悩んで、それでも命だけは消えずに生きているのに、つらさに堪えきれずこぼれ落ちるのは涙なのだなあ。",
     },
     PoemSeed {
         id: 91,
@@ -366,6 +384,7 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ころもかたしき", "ひとりかもねん"],
             tts_reading: ["ころもかたしき", "ひとりかもねん"],
         },
+        modern_translation: "こおろぎの鳴く霜の降りる寒い夜、むしろの上に自分の衣の片袖だけを敷いて、今夜も独り寂しく寝るのだろうか。",
     },
     PoemSeed {
         id: 100,
@@ -385,5 +404,6 @@ pub const BLUE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["なおあまりある", "むかしなりけり"],
             tts_reading: ["なおあまりある", "むかしなりけり"],
         },
+        modern_translation: "古びた宮中の軒端に生えるしのぶ草を見るにつけ、どれほど偲んでも偲びきれないほど、かつての栄華の昔が恋しいことよ。",
     },
 ];

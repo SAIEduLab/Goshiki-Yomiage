@@ -5,23 +5,30 @@ import {
   type DrawnCard,
   type KarafudaSettings,
   createDefaultKarafudaSettings,
+  createDefaultSpeechSettings,
 } from "../contracts/types";
 import {
-  clampKarafudaCount,
+  clampKarafudaProbability,
   computeColorSessionStats,
+  defaultProbabilityForKarafudaPreset,
   describeKarafudaActivation,
   describePlaybackStage,
   estimateDeckCounts,
+  formatCompetitiveFlowLabel,
   formatKarafudaColorsSummary,
+  formatKarafudaSourcesSummary,
   formatMsDuration,
   formatPlaybackRate,
+  formatReadingModeSummary,
+  formatReadingStyleLabel,
+  formatReadingStyleShortLabel,
   formatSessionPhase,
   formatSpeechBackend,
+  getEffectiveKarafudaProbability,
   getLiveKarafudaGateStatus,
   getUnselectedColors,
   normalizeKarafudaAllowedColors,
   normalizeSelectedColors,
-  parseKarafudaCountInput,
   parseKarafudaThresholdInput,
   parseOptionalCapInput,
   resolveKarafudaPoolColors,
@@ -33,77 +40,84 @@ const DEFAULT_COUNTS: readonly ColorCount[] = COLOR_VALUES.map((color) => ({
 }));
 
 describe("gameHelpers", () => {
-  it("estimateDeckCounts: 1色＋空札標準(25%)で本札20枚＋空札5枚を算出する", () => {
+  it("estimateDeckCounts: 1色＋お手つき標準(25%)で本札20枚・未選択プール80枚・実効確率25%を算出する", () => {
     const karafuda: KarafudaSettings = {
       ...createDefaultKarafudaSettings(),
       enabled: true,
       preset: "standard",
-      ratioPercent: 25,
+      probabilityPercent: 25,
     };
     const est = estimateDeckCounts(["blue"], karafuda, DEFAULT_COUNTS);
     expect(est.targetCount).toBe(20);
-    expect(est.karafudaPoolCount).toBe(80);
-    expect(est.estimatedKarafudaCount).toBe(5);
-    expect(est.totalEstimatedCount).toBe(25);
+    expect(est.unselectedPoolCount).toBe(80);
+    expect(est.effectiveProbabilityPercent).toBe(25);
+    expect(est.hasAnyKarafudaSource).toBe(true);
+    expect(est.isKarafudaActive).toBe(true);
     expect(est.isAllColorsSelected).toBe(false);
   });
 
-  it("estimateDeckCounts: 全5色選択時は空札有効でもプール0のため空札0枚・isAllColorsSelected=trueになる", () => {
-    const karafuda: KarafudaSettings = {
+  it("estimateDeckCounts: 全5色選択時は既読本札OFFなら無効、既読本札ONならお手つき有効になる", () => {
+    const withoutAlreadyRead: KarafudaSettings = {
       ...createDefaultKarafudaSettings(),
       enabled: true,
       preset: "heavy",
-      ratioPercent: 50,
+      probabilityPercent: 50,
+      includeAlreadyRead: false,
     };
-    const est = estimateDeckCounts([...COLOR_VALUES], karafuda, DEFAULT_COUNTS);
-    expect(est.targetCount).toBe(100);
-    expect(est.karafudaPoolCount).toBe(0);
-    expect(est.estimatedKarafudaCount).toBe(0);
-    expect(est.totalEstimatedCount).toBe(100);
-    expect(est.isAllColorsSelected).toBe(true);
-  });
-
-  it("estimateDeckCounts: 4色＋多め(50%)時は未選択プール上限(20枚)で安全に丸められる", () => {
-    const karafuda: KarafudaSettings = {
-      ...createDefaultKarafudaSettings(),
-      enabled: true,
-      preset: "heavy",
-      ratioPercent: 50,
-    };
-    const est = estimateDeckCounts(
-      ["blue", "pink", "yellow", "green"],
-      karafuda,
+    const estOff = estimateDeckCounts(
+      [...COLOR_VALUES],
+      withoutAlreadyRead,
       DEFAULT_COUNTS,
     );
-    expect(est.targetCount).toBe(80);
-    expect(est.karafudaPoolCount).toBe(20);
-    expect(est.estimatedKarafudaCount).toBe(20);
-    expect(est.totalEstimatedCount).toBe(100);
+    expect(estOff.targetCount).toBe(100);
+    expect(estOff.unselectedPoolCount).toBe(0);
+    expect(estOff.hasAnyKarafudaSource).toBe(false);
+    expect(estOff.isKarafudaActive).toBe(false);
+    expect(estOff.isAllColorsSelected).toBe(true);
+
+    const withAlreadyRead: KarafudaSettings = {
+      ...withoutAlreadyRead,
+      includeAlreadyRead: true,
+    };
+    const estOn = estimateDeckCounts(
+      [...COLOR_VALUES],
+      withAlreadyRead,
+      DEFAULT_COUNTS,
+    );
+    expect(estOn.hasAnyKarafudaSource).toBe(true);
+    expect(estOn.effectiveProbabilityPercent).toBe(50);
+    expect(estOn.isKarafudaActive).toBe(true);
   });
 
-  it("estimateDeckCounts: maxCount が設定されている場合は上限値でキャップされる", () => {
-    const karafuda: KarafudaSettings = {
+  it("estimateDeckCounts: maxCount=0 や 0色選択時・確率0%ではお手つき非アクティブになる", () => {
+    const zeroCap: KarafudaSettings = {
       ...createDefaultKarafudaSettings(),
       enabled: true,
       preset: "heavy",
-      ratioPercent: 50,
-      maxCount: 3,
+      probabilityPercent: 50,
+      maxCount: 0,
     };
-    const est = estimateDeckCounts(["blue"], karafuda, DEFAULT_COUNTS);
-    expect(est.estimatedKarafudaCount).toBe(3);
-  });
+    expect(estimateDeckCounts(["blue"], zeroCap, DEFAULT_COUNTS).isKarafudaActive).toBe(
+      false,
+    );
 
-  it("estimateDeckCounts: 0色選択時はすべて0枚になる", () => {
-    const karafuda: KarafudaSettings = {
+    const zeroColors = estimateDeckCounts(
+      [],
+      { ...zeroCap, maxCount: null },
+      DEFAULT_COUNTS,
+    );
+    expect(zeroColors.targetCount).toBe(0);
+    expect(zeroColors.isKarafudaActive).toBe(false);
+
+    const customZeroProb: KarafudaSettings = {
       ...createDefaultKarafudaSettings(),
       enabled: true,
-      preset: "standard",
-      ratioPercent: 25,
+      preset: "custom",
+      probabilityPercent: 0,
     };
-    const est = estimateDeckCounts([], karafuda, DEFAULT_COUNTS);
-    expect(est.targetCount).toBe(0);
-    expect(est.estimatedKarafudaCount).toBe(0);
-    expect(est.totalEstimatedCount).toBe(0);
+    expect(
+      estimateDeckCounts(["blue"], customZeroProb, DEFAULT_COUNTS).isKarafudaActive,
+    ).toBe(false);
   });
 
   it("describeKarafudaActivation & getLiveKarafudaGateStatus: 指定枚数を切ってから空札ONの境界を正確に算出する", () => {
@@ -111,7 +125,7 @@ describe("gameHelpers", () => {
       ...createDefaultKarafudaSettings(),
       enabled: true,
       preset: "standard",
-      ratioPercent: 25,
+      probabilityPercent: 25,
       activateBelowRemaining: 5,
     };
     const info20 = describeKarafudaActivation(20, k5);
@@ -132,13 +146,11 @@ describe("gameHelpers", () => {
       k5,
       {
         drawnTotal: 15,
-        totalCards: 25,
         totalTargetCards: 20,
         drawnTargetCards: 15,
         remainingTargetCards: 5,
-        totalKarafudaCards: 5,
         drawnKarafudaCards: 0,
-        remainingKarafudaCards: 5,
+        karafudaPoolSize: 80,
       },
       null,
     );
@@ -149,18 +161,31 @@ describe("gameHelpers", () => {
       k5,
       {
         drawnTotal: 16,
-        totalCards: 25,
         totalTargetCards: 20,
         drawnTargetCards: 16,
         remainingTargetCards: 4,
-        totalKarafudaCards: 5,
         drawnKarafudaCards: 0,
-        remainingKarafudaCards: 5,
+        karafudaPoolSize: 80,
       },
       null,
     );
     expect(unlocked.state).toBe("unlocked");
-    expect(unlocked.label).toBe("終盤・空札解禁中");
+    expect(unlocked.label).toBe("終盤・お手つき解禁中");
+
+    // 全5色＋既読本札ON（初期 karafudaPoolSize === 0）でもゲート表示が動作する
+    const allColorAlreadyRead = getLiveKarafudaGateStatus(
+      { ...k5, includeAlreadyRead: true },
+      {
+        drawnTotal: 1,
+        totalTargetCards: 100,
+        drawnTargetCards: 1,
+        remainingTargetCards: 99,
+        drawnKarafudaCards: 0,
+        karafudaPoolSize: 0,
+      },
+      null,
+    );
+    expect(allColorAlreadyRead.state).toBe("waiting");
 
     expect(parseKarafudaThresholdInput("1")).toBe(2);
     expect(parseKarafudaThresholdInput("150")).toBe(100);
@@ -171,6 +196,7 @@ describe("gameHelpers", () => {
     const sampleTarget: DrawnCard = {
       sequenceNumber: 1,
       role: "target",
+      karafudaSource: null,
       dynamicKimariji: "あきの",
       poem: {
         id: 1,
@@ -190,12 +216,15 @@ describe("gameHelpers", () => {
           modernKana: ["わがころもでは", "つゆにぬれつつ"],
           ttsReading: ["わがころもでわ", "つゆにぬれつつ"],
         },
+        modernTranslation:
+          "秋の田の仮小屋の屋根の編み目が粗いので、私の着物の袖は夜露に濡れ続けている。",
       },
     };
     const sampleKarafuda: DrawnCard = {
       ...sampleTarget,
       sequenceNumber: 2,
       role: "karafuda",
+      karafudaSource: "unselectedColor",
       poem: { ...sampleTarget.poem, id: 3, color: "blue" },
     };
 
@@ -218,7 +247,7 @@ describe("gameHelpers", () => {
     ]);
   });
 
-  it("フォーマット関数と入力パーサが全バリアントを網羅・安全に処理する", () => {
+  it("フォーマット関数・確率クランプ・読み上げモードサマリーが全バリアントを網羅する", () => {
     expect(formatSessionPhase("idle")).toBe("待機中");
     expect(formatSessionPhase("joka")).toBe("序歌");
     expect(formatSessionPhase("playing")).toBe("詠み上げ中");
@@ -229,10 +258,58 @@ describe("gameHelpers", () => {
     expect(formatSpeechBackend("off")).toBe("音声オフ（プロンプター）");
     expect(formatPlaybackRate(1.25)).toBe("1.25x");
 
+    expect(formatReadingStyleLabel("polite")).toBe("丁寧読み");
+    expect(formatReadingStyleLabel("competitive")).toBe("競技リズム");
+    expect(formatReadingStyleShortLabel("polite")).toBe("丁寧");
+    expect(formatReadingStyleShortLabel("competitive")).toBe("競技");
+    expect(formatCompetitiveFlowLabel("single")).toBe("1首完結");
+    expect(formatCompetitiveFlowLabel("kaeshi")).toBe("返し連読");
+
+    expect(
+      formatReadingModeSummary({
+        ...createDefaultSpeechSettings(),
+        voice: "metan",
+        readingStyle: "polite",
+      }),
+    ).toBe("四国めたん・丁寧");
+    expect(
+      formatReadingModeSummary({
+        ...createDefaultSpeechSettings(),
+        voice: "zundamon",
+        readingStyle: "competitive",
+        competitiveFlow: "kaeshi",
+      }),
+    ).toBe("ずんだもん・競技（返し）");
+    expect(
+      formatReadingModeSummary({
+        ...createDefaultSpeechSettings(),
+        backend: "off",
+      }),
+    ).toBe("音声オフ");
+
     expect(describePlaybackStage("readingKami").activeSection).toBe("kami");
     expect(describePlaybackStage("pauseKamiToShimo").activeSection).toBe("gap");
     expect(describePlaybackStage("readingShimoFirst").activeSection).toBe("shimo");
     expect(describePlaybackStage("readingShimoSecond").isRepeat).toBe(true);
+    expect(describePlaybackStage("readingShimoFirst", true).shortLabel).toBe("返し");
+    expect(describePlaybackStage("pauseShimoRepeat", true).shortLabel).toBe("静寂");
+    expect(describePlaybackStage("completed", true).label).toContain("返し詠み");
+
+    expect(clampKarafudaProbability(-10)).toBe(0);
+    expect(clampKarafudaProbability(95)).toBe(80);
+    expect(clampKarafudaProbability(Number.NaN)).toBe(25);
+    expect(defaultProbabilityForKarafudaPreset("none")).toBe(0);
+    expect(defaultProbabilityForKarafudaPreset("light")).toBe(15);
+    expect(defaultProbabilityForKarafudaPreset("standard")).toBe(25);
+    expect(defaultProbabilityForKarafudaPreset("heavy")).toBe(50);
+    expect(
+      getEffectiveKarafudaProbability({
+        ...createDefaultKarafudaSettings(),
+        enabled: true,
+        preset: "custom",
+        probabilityPercent: 70,
+      }),
+    ).toBe(70);
 
     expect(formatMsDuration(320)).toBe("320ms");
     expect(formatMsDuration(1200)).toBe("1.2秒");
@@ -242,7 +319,7 @@ describe("gameHelpers", () => {
     expect(parseOptionalCapInput("")).toBeNull();
   });
 
-  it("空札の色指定（allowedColors）・重複自動除外・直接枚数指定（fixedCount）を正確に処理する", () => {
+  it("空札の色指定（allowedColors）・重複自動除外・出題元サマリーを正確に処理する", () => {
     expect(getUnselectedColors(["blue", "orange"])).toEqual(["pink", "yellow", "green"]);
     expect(normalizeKarafudaAllowedColors(null, ["blue"])).toBeNull();
     expect(
@@ -251,43 +328,41 @@ describe("gameHelpers", () => {
     expect(resolveKarafudaPoolColors(["blue"], ["blue", "green"])).toEqual(["green"]);
     expect(formatKarafudaColorsSummary(["blue"], null)).toBe("未選択色すべて");
     expect(formatKarafudaColorsSummary(["blue"], ["pink", "green"])).toBe("ピンク・緑");
-    expect(formatKarafudaColorsSummary(["blue"], [])).toBe("未選択");
+    expect(formatKarafudaColorsSummary(["blue"], [])).toBe("指定なし");
+    expect(formatKarafudaColorsSummary([...COLOR_VALUES], null)).toBe("未選択色なし");
 
-    const customColorAndFixed: KarafudaSettings = {
-      ...createDefaultKarafudaSettings(),
-      enabled: true,
-      preset: "none",
-      ratioPercent: 0,
-      fixedCount: 12,
-      allowedColors: ["pink"],
-    };
-    const est = estimateDeckCounts(["blue"], customColorAndFixed, DEFAULT_COUNTS);
-    expect(est.targetCount).toBe(20);
-    expect(est.karafudaPoolColors).toEqual(["pink"]);
-    expect(est.karafudaPoolCount).toBe(20);
-    expect(est.estimatedKarafudaCount).toBe(12);
-    expect(est.totalEstimatedCount).toBe(32);
+    expect(
+      formatKarafudaSourcesSummary(["blue"], {
+        ...createDefaultKarafudaSettings(),
+        enabled: true,
+        allowedColors: ["pink"],
+        includeAlreadyRead: true,
+      }),
+    ).toBe("ピンク＋既読本札");
 
-    // 候補プール上限（20枚）を超える直接指定（35枚）は20枚へ丸める
-    const overPool = estimateDeckCounts(
+    expect(
+      formatKarafudaSourcesSummary([...COLOR_VALUES], {
+        ...createDefaultKarafudaSettings(),
+        enabled: true,
+        includeAlreadyRead: true,
+      }),
+    ).toBe("既読本札");
+
+    // 1色選択で色指定が空配列でも既読本札ONなら有効
+    const alreadyReadOnly = estimateDeckCounts(
       ["blue"],
-      { ...customColorAndFixed, fixedCount: 35 },
+      {
+        ...createDefaultKarafudaSettings(),
+        enabled: true,
+        preset: "standard",
+        probabilityPercent: 25,
+        allowedColors: [],
+        includeAlreadyRead: true,
+      },
       DEFAULT_COUNTS,
     );
-    expect(overPool.estimatedKarafudaCount).toBe(20);
-
-    // 空配列指定時は0枚
-    const emptyPool = estimateDeckCounts(
-      ["blue"],
-      { ...customColorAndFixed, allowedColors: [] },
-      DEFAULT_COUNTS,
-    );
-    expect(emptyPool.karafudaPoolCount).toBe(0);
-    expect(emptyPool.estimatedKarafudaCount).toBe(0);
-
-    expect(clampKarafudaCount(-5)).toBe(0);
-    expect(clampKarafudaCount(150)).toBe(100);
-    expect(parseKarafudaCountInput("14")).toBe(14);
-    expect(parseKarafudaCountInput("abc")).toBeNull();
+    expect(alreadyReadOnly.unselectedPoolCount).toBe(0);
+    expect(alreadyReadOnly.hasAnyKarafudaSource).toBe(true);
+    expect(alreadyReadOnly.isKarafudaActive).toBe(true);
   });
 });

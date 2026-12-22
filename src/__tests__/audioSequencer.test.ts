@@ -97,10 +97,11 @@ async function flushMicrotasks(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
+  await Promise.resolve();
 }
 
 describe("EmbeddedAudioSequencer", () => {
-  it("src代入時のHTMLMediaElementリセット挙動下でも1.50x等の再生速度・defaultPlaybackRate・preservesPitch=trueを維持する", async () => {
+  it("src代入時のHTMLMediaElementリセット挙動下でも1.50x等の再生速度・defaultPlaybackRate・preservesPitch=trueを維持し、1シーケンス中はvoice/styleを固定する", async () => {
     const audios: FakeAudio[] = [];
     const createdUrls: string[] = [];
     const revokedUrls: string[] = [];
@@ -111,6 +112,8 @@ describe("EmbeddedAudioSequencer", () => {
       {
         ...createDefaultSpeechSettings(),
         backend: "embedded",
+        voice: "metan",
+        readingStyle: "polite",
         playbackRate: 1.5,
         volume: 0.8,
         kamiToShimoPauseMs: 0,
@@ -128,6 +131,7 @@ describe("EmbeddedAudioSequencer", () => {
           stages.push(stage);
         },
         onAutoAdvance: vi.fn(),
+        onKaeshiAdvance: vi.fn(),
         onError: vi.fn(),
         createAudio: () => {
           const a = new FakeAudio();
@@ -157,10 +161,12 @@ describe("EmbeddedAudioSequencer", () => {
     expect(kamiAudio?.volume).toBe(0.8);
     expect(stages).toEqual(["readingKami"]);
 
-    // 再生中に速度・音量をリアルタイム変更（途切れず即時反映）
+    // 再生中に速度・音量・話者・スタイルを変更しても、再生中の1首は元話者・元スタイルを維持
     seq.updateSettings({
       ...createDefaultSpeechSettings(),
       backend: "embedded",
+      voice: "zundamon",
+      readingStyle: "competitive",
       playbackRate: 1.25,
       volume: 0.65,
       kamiToShimoPauseMs: 0,
@@ -172,7 +178,7 @@ describe("EmbeddedAudioSequencer", () => {
     expect(kamiAudio?.playbackRate).toBe(1.25);
     expect(kamiAudio?.volume).toBe(0.65);
 
-    // 上の句完了 → 間合い → 下の句1回目（1.25x が引き継がれる）
+    // 上の句完了 → 間合い → 下の句1回目（1.25x が引き継がれ、metan / polite のまま混在しない）
     kamiAudio?.emitEnded();
     await flushMicrotasks();
     const shimoFirst = audios[1];
@@ -201,8 +207,8 @@ describe("EmbeddedAudioSequencer", () => {
       "completed",
     ]);
     expect(fetchedTargets).toEqual([
-      { kind: "poem", voice: "metan", poemId: 17, part: "kami" },
-      { kind: "poem", voice: "metan", poemId: 17, part: "shimo" },
+      { kind: "poem", voice: "metan", style: "polite", poemId: 17, part: "kami" },
+      { kind: "poem", voice: "metan", style: "polite", poemId: 17, part: "shimo" },
     ]);
     expect(revokedUrls).toEqual(createdUrls);
     seq.dispose();
@@ -224,6 +230,7 @@ describe("EmbeddedAudioSequencer", () => {
         getMimeType: () => "audio/ogg",
         onStageChange: vi.fn(),
         onAutoAdvance: vi.fn(),
+        onKaeshiAdvance: vi.fn(),
         onError: vi.fn(),
         createAudio: () => {
           const a = new FakeAudio();
@@ -267,7 +274,7 @@ describe("EmbeddedAudioSequencer", () => {
     expect(seq.hasActivePlayback()).toBe(false);
   });
 
-  it("読み上げ中に previewJokaKami を呼ぶと選択話者（zundamon）で取得し旧ステージが idle にリセットされる", async () => {
+  it("previewJokaKami は選択中の話者（zundamon）と読み上げスタイル（competitive）で取得し旧ステージを idle にリセットする", async () => {
     const audios: FakeAudio[] = [];
     const stages: PlaybackStage[] = [];
     const createdUrls: string[] = [];
@@ -279,6 +286,7 @@ describe("EmbeddedAudioSequencer", () => {
         ...createDefaultSpeechSettings(),
         backend: "embedded",
         voice: "zundamon",
+        readingStyle: "competitive",
         playbackRate: 1.35,
       },
       {
@@ -291,6 +299,7 @@ describe("EmbeddedAudioSequencer", () => {
           stages.push(stage);
         },
         onAutoAdvance: vi.fn(),
+        onKaeshiAdvance: vi.fn(),
         onError: vi.fn(),
         createAudio: () => {
           const a = new FakeAudio();
@@ -316,8 +325,8 @@ describe("EmbeddedAudioSequencer", () => {
     await flushMicrotasks();
     expect(stages).toEqual(["readingKami", "idle"]);
     expect(fetched).toEqual([
-      { kind: "poem", voice: "zundamon", poemId: 1, part: "kami" },
-      { kind: "joka", voice: "zundamon", part: "kami" },
+      { kind: "poem", voice: "zundamon", style: "competitive", poemId: 1, part: "kami" },
+      { kind: "joka", voice: "zundamon", style: "competitive", part: "kami" },
     ]);
 
     const previewAudio = audios[1];
@@ -330,17 +339,281 @@ describe("EmbeddedAudioSequencer", () => {
     seq.dispose();
   });
 
-  it("音声オフ（プロンプター）モードでは音声取得せず、autoAdvance=true で自動進行する", async () => {
+  it("競技「返し連読」の序歌: 上の句 → 下の句① → 下の句② → kaeshiPauseMs静寂 → onKaeshiAdvance で1首目へ自動接続する", async () => {
+    vi.useFakeTimers();
+    try {
+      const audios: FakeAudio[] = [];
+      const createdUrls: string[] = [];
+      const revokedUrls: string[] = [];
+      const stages: PlaybackStage[] = [];
+      const fetched: AudioClipTarget[] = [];
+      const onKaeshiAdvance = vi.fn();
+
+      const seq = new EmbeddedAudioSequencer(
+        {
+          ...createDefaultSpeechSettings(),
+          backend: "embedded",
+          voice: "metan",
+          readingStyle: "competitive",
+          competitiveFlow: "kaeshi",
+          kamiToShimoPauseMs: 200,
+          repeatShimo: false, // 返し連読の序歌は公式競技どおり下の句2回読み
+          repeatShimoPauseMs: 150,
+          kaeshiPauseMs: 300,
+          autoAdvance: false,
+        },
+        {
+          fetchClip: (target) => {
+            fetched.push(target);
+            return Promise.resolve(new ArrayBuffer(16));
+          },
+          getMimeType: () => "audio/ogg",
+          onStageChange: (stage) => {
+            stages.push(stage);
+          },
+          onAutoAdvance: vi.fn(),
+          onKaeshiAdvance,
+          onError: vi.fn(),
+          createAudio: () => {
+            const a = new FakeAudio();
+            audios.push(a);
+            return a;
+          },
+          createObjectUrl: () => {
+            const url = `blob:joka-kaeshi-${String(createdUrls.length + 1)}`;
+            createdUrls.push(url);
+            return url;
+          },
+          revokeObjectUrl: (url) => {
+            revokedUrls.push(url);
+          },
+        },
+      );
+
+      seq.playTarget({ kind: "joka" }, "full");
+      await flushMicrotasks();
+      expect(stages).toEqual(["readingKami"]);
+
+      // 序歌 上の句完了 → kamiToShimoPauseMs(200ms) → 下の句①
+      audios[0]?.emitEnded();
+      await vi.advanceTimersByTimeAsync(250);
+      await flushMicrotasks();
+      expect(audios.length).toBe(2);
+
+      // 序歌 下の句①完了 → repeatShimoPauseMs(150ms) → 下の句②
+      audios[1]?.emitEnded();
+      await vi.advanceTimersByTimeAsync(200);
+      await flushMicrotasks();
+      expect(audios.length).toBe(3);
+
+      // 序歌 下の句②完了 → kaeshiPauseMs(300ms) の途中ではまだ発火しない
+      audios[2]?.emitEnded();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(onKaeshiAdvance).not.toHaveBeenCalled();
+
+      // 300ms 経過で onKaeshiAdvance 発火！
+      await vi.advanceTimersByTimeAsync(200);
+      await flushMicrotasks();
+      expect(onKaeshiAdvance).toHaveBeenCalledTimes(1);
+      expect(fetched).toEqual([
+        { kind: "joka", voice: "metan", style: "competitive", part: "kami" },
+        { kind: "joka", voice: "metan", style: "competitive", part: "shimo" },
+      ]);
+      expect(stages).toEqual([
+        "readingKami",
+        "pauseKamiToShimo",
+        "readingShimoFirst",
+        "pauseShimoRepeat",
+        "readingShimoSecond",
+        "pauseShimoRepeat",
+      ]);
+      expect(revokedUrls).toEqual(createdUrls);
+      seq.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("競技「返し連読」の本試合: 上の句のみで札取り待機(completed)し、playKaeshiAndAdvanceで下の句→静寂→onKaeshiAdvanceを実行する", async () => {
+    vi.useFakeTimers();
+    try {
+      const audios: FakeAudio[] = [];
+      const createdUrls: string[] = [];
+      const revokedUrls: string[] = [];
+      const stages: PlaybackStage[] = [];
+      const fetched: AudioClipTarget[] = [];
+      const kaeshiFlags: boolean[] = [];
+      const onAutoAdvance = vi.fn();
+      const onKaeshiAdvance = vi.fn();
+
+      const seq = new EmbeddedAudioSequencer(
+        {
+          ...createDefaultSpeechSettings(),
+          backend: "embedded",
+          voice: "zundamon",
+          readingStyle: "competitive",
+          competitiveFlow: "kaeshi",
+          kaeshiPauseMs: 400,
+          autoAdvance: true,
+          nextCardPauseMs: 250,
+        },
+        {
+          fetchClip: (target) => {
+            fetched.push(target);
+            return Promise.resolve(new ArrayBuffer(16));
+          },
+          getMimeType: () => "audio/ogg",
+          onStageChange: (stage) => {
+            stages.push(stage);
+          },
+          onAutoAdvance,
+          onKaeshiAdvance,
+          onKaeshiTransitioningChange: (active) => {
+            kaeshiFlags.push(active);
+          },
+          onError: vi.fn(),
+          createAudio: () => {
+            const a = new FakeAudio();
+            audios.push(a);
+            return a;
+          },
+          createObjectUrl: () => {
+            const url = `blob:poem-kaeshi-${String(createdUrls.length + 1)}`;
+            createdUrls.push(url);
+            return url;
+          },
+          revokeObjectUrl: (url) => {
+            revokedUrls.push(url);
+          },
+        },
+      );
+
+      // 1) 本札表示時: 上の句のみ詠んで completed へ
+      seq.playTarget({ kind: "poem", poemId: 17 }, "full");
+      await flushMicrotasks();
+      expect(audios.length).toBe(1);
+      audios[0]?.emitEnded();
+      await flushMicrotasks();
+      expect(stages).toEqual(["readingKami", "completed"]);
+      expect(seq.isKaeshiTransitioning()).toBe(false);
+
+      // autoAdvance 有効なら nextCardPauseMs(250ms) 後に onAutoAdvance 発火
+      await vi.advanceTimersByTimeAsync(300);
+      expect(onAutoAdvance).toHaveBeenCalledTimes(1);
+
+      // 2) 返し連読トランジション開始: 下の句(readingShimoFirst) → 静寂(pauseShimoRepeat) → onKaeshiAdvance
+      seq.playKaeshiAndAdvance(17);
+      expect(seq.isKaeshiTransitioning()).toBe(true);
+      await flushMicrotasks();
+      expect(audios.length).toBe(2);
+      expect(stages[stages.length - 1]).toBe("readingShimoFirst");
+
+      // 返し再生中に pause → resume が安全に動作
+      seq.pause();
+      expect(audios[1]?.paused).toBe(true);
+      expect(seq.isKaeshiTransitioning()).toBe(true);
+      seq.resume();
+      expect(audios[1]?.paused).toBe(false);
+
+      // 下の句完了 → 400ms 静寂（途中で pause すると進まず、resume 後に完了）
+      audios[1]?.emitEnded();
+      await flushMicrotasks();
+      expect(stages[stages.length - 1]).toBe("pauseShimoRepeat");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(onKaeshiAdvance).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(250);
+      await flushMicrotasks();
+      expect(onKaeshiAdvance).toHaveBeenCalledTimes(1);
+      expect(seq.isKaeshiTransitioning()).toBe(false);
+      expect(kaeshiFlags).toEqual([true, false]);
+      expect(fetched).toEqual([
+        { kind: "poem", voice: "zundamon", style: "competitive", poemId: 17, part: "kami" },
+        { kind: "poem", voice: "zundamon", style: "competitive", poemId: 17, part: "shimo" },
+      ]);
+      expect(revokedUrls).toEqual(createdUrls);
+      seq.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("playKaeshiAndAdvance: 最終本札(skipFinalSilence=true)は静寂を待たず完読へ、途中stop/スキップ時はonKaeshiAdvanceを発火しない", async () => {
+    vi.useFakeTimers();
+    try {
+      const audios: FakeAudio[] = [];
+      const createdUrls: string[] = [];
+      const revokedUrls: string[] = [];
+      const onKaeshiAdvance = vi.fn();
+
+      const seq = new EmbeddedAudioSequencer(
+        {
+          ...createDefaultSpeechSettings(),
+          backend: "embedded",
+          readingStyle: "competitive",
+          competitiveFlow: "kaeshi",
+          kaeshiPauseMs: 2000,
+        },
+        {
+          fetchClip: () => Promise.resolve(new ArrayBuffer(12)),
+          getMimeType: () => "audio/ogg",
+          onStageChange: vi.fn(),
+          onAutoAdvance: vi.fn(),
+          onKaeshiAdvance,
+          onError: vi.fn(),
+          createAudio: () => {
+            const a = new FakeAudio();
+            audios.push(a);
+            return a;
+          },
+          createObjectUrl: () => {
+            const url = `blob:kaeshi-edge-${String(createdUrls.length + 1)}`;
+            createdUrls.push(url);
+            return url;
+          },
+          revokeObjectUrl: (url) => {
+            revokedUrls.push(url);
+          },
+        },
+      );
+
+      // 1) 返し途中で stop()（スキップ連打相当）→ onKaeshiAdvance は発火せず URL 解放
+      seq.playKaeshiAndAdvance(1);
+      await flushMicrotasks();
+      expect(seq.isKaeshiTransitioning()).toBe(true);
+      seq.stop(true);
+      expect(seq.isKaeshiTransitioning()).toBe(false);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(onKaeshiAdvance).not.toHaveBeenCalled();
+
+      // 2) 最終本札(skipFinalSilence=true) → 下の句終了と同時に即 onKaeshiAdvance
+      seq.playKaeshiAndAdvance(100, { skipFinalSilence: true });
+      await flushMicrotasks();
+      audios[1]?.emitEnded();
+      await flushMicrotasks();
+      expect(onKaeshiAdvance).toHaveBeenCalledTimes(1);
+      expect(seq.isKaeshiTransitioning()).toBe(false);
+      expect(revokedUrls).toEqual(createdUrls);
+      seq.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("音声オフ（プロンプター）モードでは音声取得せず、autoAdvance=true で自動進行し、playKaeshiAndAdvance も即進行する", async () => {
     vi.useFakeTimers();
     try {
       const fetchClip = vi.fn(() => Promise.resolve(new ArrayBuffer(8)));
       const createAudio = vi.fn(() => new FakeAudio());
       const onAutoAdvance = vi.fn();
+      const onKaeshiAdvance = vi.fn();
 
       const seq = new EmbeddedAudioSequencer(
         {
           ...createDefaultSpeechSettings(),
           backend: "off",
+          readingStyle: "competitive",
+          competitiveFlow: "kaeshi",
           autoAdvance: true,
           nextCardPauseMs: 200,
         },
@@ -349,6 +622,7 @@ describe("EmbeddedAudioSequencer", () => {
           getMimeType: () => "audio/ogg",
           onStageChange: vi.fn(),
           onAutoAdvance,
+          onKaeshiAdvance,
           onError: vi.fn(),
           createAudio,
         },
@@ -360,6 +634,11 @@ describe("EmbeddedAudioSequencer", () => {
       expect(fetchClip).not.toHaveBeenCalled();
       expect(createAudio).not.toHaveBeenCalled();
       expect(onAutoAdvance).toHaveBeenCalledTimes(1);
+
+      seq.playKaeshiAndAdvance(1);
+      await flushMicrotasks();
+      expect(fetchClip).not.toHaveBeenCalled();
+      expect(onKaeshiAdvance).toHaveBeenCalledTimes(1);
       seq.dispose();
     } finally {
       vi.useRealTimers();
@@ -376,6 +655,7 @@ describe("EmbeddedAudioSequencer", () => {
       getMimeType: () => "audio/ogg",
       onStageChange: vi.fn(),
       onAutoAdvance: vi.fn(),
+      onKaeshiAdvance: vi.fn(),
       onError: vi.fn(),
       createAudio: () => {
         const a = new FakeAudio();
@@ -431,6 +711,7 @@ describe("EmbeddedAudioSequencer", () => {
       getMimeType: () => "audio/ogg",
       onStageChange: vi.fn(),
       onAutoAdvance: vi.fn(),
+      onKaeshiAdvance: vi.fn(),
       onError: vi.fn(),
       createAudio: () => {
         const a = new FakeAudio(true);
@@ -483,6 +764,7 @@ describe("EmbeddedAudioSequencer", () => {
       getMimeType: () => "audio/ogg",
       onStageChange: vi.fn(),
       onAutoAdvance: vi.fn(),
+      onKaeshiAdvance: vi.fn(),
       onError,
       createAudio: () => {
         const a = new FakeAudio(true);

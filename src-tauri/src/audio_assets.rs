@@ -1,23 +1,28 @@
-//! コンパイル時埋め込み VOICEVOX 短歌音声アセット（2話者 × 全100首＋序歌＝計404クリップ）
+//! コンパイル時埋め込み VOICEVOX 短歌音声アセット（2話者 × 2スタイル × 全100首＋序歌＝計808クリップ）
 //!
-//! 本モジュールは `scripts/bake-audio.py` で事前合成・正規化・検証した全404本の
-//! OGG Opus 音声ファイル（`src-tauri/assets/audio/{metan,zundamon}/`）を
+//! 本モジュールは `scripts/bake-audio.py` で事前合成・正規化・検証した全808本の
+//! OGG Opus 音声ファイル（`src-tauri/assets/audio/{metan,zundamon,metan_competitive,zundamon_competitive}/`）を
 //! `include_bytes!` により単体 `.exe` バイナリへコンパイル時完全埋め込みする。
 //! 1ファイルでも欠損している場合はコンパイルエラーとなる。
 
 use crate::domain::types::{
     AppError, AudioClipTarget, AudioPart, EmbeddedAudioMeta, EmbeddedVoiceId, EmbeddedVoiceProfile,
+    ReadingStyle,
 };
 
-/// 1話者あたりの埋め込み音声クリップ総数（本歌100首×上下句2 + 序歌×上下句2 = 202）
-pub const EXPECTED_CLIP_COUNT_PER_VOICE: u32 = 202;
+/// 1話者・1スタイルあたりの埋め込み音声クリップ数（本歌100首×上下句2 + 序歌×上下句2 = 202）
+pub const EXPECTED_CLIP_COUNT_PER_VOICE_STYLE: u32 = 202;
 
-/// 全話者合計の埋め込み音声クリップ総数（2話者 × 202 = 404）
-pub const EXPECTED_TOTAL_CLIP_COUNT: u32 = 404;
+/// 1話者あたりの埋め込み音声クリップ総数（2スタイル × 202 = 404）
+pub const EXPECTED_CLIP_COUNT_PER_VOICE: u32 = 404;
 
-/// 共通 MIME タイプ・合算クレジット表記
+/// 全話者・全スタイル合計の埋め込み音声クリップ総数（2話者 × 2スタイル × 202 = 808）
+pub const EXPECTED_TOTAL_CLIP_COUNT: u32 = 808;
+
+/// 共通 MIME タイプ・合算クレジット表記（競技リズムのハミング教師モデル波音リツを含む）
 pub const EMBEDDED_MIME_TYPE: &str = "audio/ogg";
-pub const EMBEDDED_COMBINED_CREDIT_TEXT: &str = "VOICEVOX:四国めたん / VOICEVOX:ずんだもん";
+pub const EMBEDDED_COMBINED_CREDIT_TEXT: &str =
+    "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ";
 
 struct VoiceBank {
     joka_kami: &'static [u8],
@@ -239,20 +244,28 @@ macro_rules! embed_voice_bank {
     };
 }
 
-/// 四国めたん（ノーマル）202クリップ
-static METAN_BANK: VoiceBank = embed_voice_bank!("metan");
+/// 四国めたん（丁寧読み）202クリップ
+static METAN_POLITE_BANK: VoiceBank = embed_voice_bank!("metan");
 
-/// ずんだもん（ノーマル）202クリップ
-static ZUNDAMON_BANK: VoiceBank = embed_voice_bank!("zundamon");
+/// 四国めたん（競技リズム）202クリップ
+static METAN_COMPETITIVE_BANK: VoiceBank = embed_voice_bank!("metan_competitive");
 
-const fn bank_for_voice(voice: EmbeddedVoiceId) -> &'static VoiceBank {
-    match voice {
-        EmbeddedVoiceId::Metan => &METAN_BANK,
-        EmbeddedVoiceId::Zundamon => &ZUNDAMON_BANK,
+/// ずんだもん（丁寧読み）202クリップ
+static ZUNDAMON_POLITE_BANK: VoiceBank = embed_voice_bank!("zundamon");
+
+/// ずんだもん（競技リズム）202クリップ
+static ZUNDAMON_COMPETITIVE_BANK: VoiceBank = embed_voice_bank!("zundamon_competitive");
+
+const fn bank_for_voice_style(voice: EmbeddedVoiceId, style: ReadingStyle) -> &'static VoiceBank {
+    match (voice, style) {
+        (EmbeddedVoiceId::Metan, ReadingStyle::Polite) => &METAN_POLITE_BANK,
+        (EmbeddedVoiceId::Metan, ReadingStyle::Competitive) => &METAN_COMPETITIVE_BANK,
+        (EmbeddedVoiceId::Zundamon, ReadingStyle::Polite) => &ZUNDAMON_POLITE_BANK,
+        (EmbeddedVoiceId::Zundamon, ReadingStyle::Competitive) => &ZUNDAMON_COMPETITIVE_BANK,
     }
 }
 
-/// 内蔵2話者（四国めたん・ずんだもん）のメタデータ・クレジット・クリップ総数を返す
+/// 内蔵2話者×2スタイル（四国めたん・ずんだもん・教師:波音リツ）のメタデータ・クレジット・クリップ総数を返す
 #[must_use]
 pub fn audio_meta() -> EmbeddedAudioMeta {
     EmbeddedAudioMeta {
@@ -279,14 +292,14 @@ pub fn audio_meta() -> EmbeddedAudioMeta {
     }
 }
 
-/// 指定された話者・歌（`1..=100`）または序歌の上の句／下の句 OGG Opus バイト列を返す
+/// 指定された話者・読み上げスタイル・歌（`1..=100`）または序歌の上の句／下の句 OGG Opus バイト列を返す
 ///
 /// # Errors
 /// - `poem_id` が `1..=100` の範囲外の場合は `AppError::PoemNotFound` を返す。
 pub fn get_audio_clip(target: AudioClipTarget) -> Result<&'static [u8], AppError> {
     match target {
-        AudioClipTarget::Joka { voice, part } => {
-            let bank = bank_for_voice(voice);
+        AudioClipTarget::Joka { voice, style, part } => {
+            let bank = bank_for_voice_style(voice, style);
             Ok(match part {
                 AudioPart::Kami => bank.joka_kami,
                 AudioPart::Shimo => bank.joka_shimo,
@@ -294,13 +307,14 @@ pub fn get_audio_clip(target: AudioClipTarget) -> Result<&'static [u8], AppError
         }
         AudioClipTarget::Poem {
             voice,
+            style,
             poem_id,
             part,
         } => {
             let Some(index) = poem_id.checked_sub(1).map(usize::from) else {
                 return Err(AppError::PoemNotFound { id: poem_id });
             };
-            let bank = bank_for_voice(voice);
+            let bank = bank_for_voice_style(voice, style);
             let table = match part {
                 AudioPart::Kami => &bank.poem_kami,
                 AudioPart::Shimo => &bank.poem_shimo,
@@ -336,16 +350,18 @@ mod tests {
     }
 
     #[test]
-    fn audio_meta_matches_two_voice_contract() {
+    fn audio_meta_matches_two_voice_two_style_contract() {
         let meta = audio_meta();
         assert_eq!(meta.voices.len(), 2);
         assert_eq!(meta.default_voice, EmbeddedVoiceId::Metan);
         assert_eq!(meta.mime_type, "audio/ogg");
+        assert_eq!(EXPECTED_CLIP_COUNT_PER_VOICE_STYLE, 202);
+        assert_eq!(EXPECTED_CLIP_COUNT_PER_VOICE, 404);
         assert_eq!(meta.total_clip_count, EXPECTED_TOTAL_CLIP_COUNT);
-        assert_eq!(meta.total_clip_count, 404);
+        assert_eq!(meta.total_clip_count, 808);
         assert_eq!(
             meta.combined_credit_text,
-            "VOICEVOX:四国めたん / VOICEVOX:ずんだもん"
+            "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ"
         );
 
         let metan = meta.voices.first();
@@ -370,77 +386,106 @@ mod tests {
     }
 
     #[test]
-    fn all_404_clips_are_embedded_and_valid_ogg_opus() {
+    fn all_808_clips_are_embedded_and_valid_ogg_opus() {
         let mut total_bytes: usize = 0;
         let mut count: u32 = 0;
 
         for voice in EmbeddedVoiceId::ALL {
-            for part in [AudioPart::Kami, AudioPart::Shimo] {
-                let bytes = get_audio_clip(AudioClipTarget::Joka { voice, part });
-                assert!(
-                    bytes.is_ok(),
-                    "{voice:?} joka {part:?} の取得に失敗しました"
-                );
-                if let Ok(data) = bytes {
-                    assert_valid_ogg_opus(data, &format!("{voice:?}_joka_{part:?}"));
-                    total_bytes += data.len();
-                    count += 1;
-                }
-            }
-
-            for poem_id in 1..=100_u8 {
+            for style in ReadingStyle::ALL {
                 for part in [AudioPart::Kami, AudioPart::Shimo] {
-                    let bytes = get_audio_clip(AudioClipTarget::Poem {
-                        voice,
-                        poem_id,
-                        part,
-                    });
+                    let bytes = get_audio_clip(AudioClipTarget::Joka { voice, style, part });
                     assert!(
                         bytes.is_ok(),
-                        "{voice:?} poem {poem_id:03} {part:?} の取得に失敗しました"
+                        "{voice:?} {style:?} joka {part:?} の取得に失敗しました"
                     );
                     if let Ok(data) = bytes {
-                        assert_valid_ogg_opus(data, &format!("{voice:?}_{poem_id:03}_{part:?}"));
+                        assert_valid_ogg_opus(data, &format!("{voice:?}_{style:?}_joka_{part:?}"));
                         total_bytes += data.len();
                         count += 1;
+                    }
+                }
+
+                for poem_id in 1..=100_u8 {
+                    for part in [AudioPart::Kami, AudioPart::Shimo] {
+                        let bytes = get_audio_clip(AudioClipTarget::Poem {
+                            voice,
+                            style,
+                            poem_id,
+                            part,
+                        });
+                        assert!(
+                            bytes.is_ok(),
+                            "{voice:?} {style:?} poem {poem_id:03} {part:?} の取得に失敗しました"
+                        );
+                        if let Ok(data) = bytes {
+                            assert_valid_ogg_opus(
+                                data,
+                                &format!("{voice:?}_{style:?}_{poem_id:03}_{part:?}"),
+                            );
+                            total_bytes += data.len();
+                            count += 1;
+                        }
                     }
                 }
             }
         }
 
         assert_eq!(count, EXPECTED_TOTAL_CLIP_COUNT);
-        // 話者間で別音声が正しく埋め込まれていることを確認
-        let metan_joka = get_audio_clip(AudioClipTarget::Joka {
-            voice: EmbeddedVoiceId::Metan,
-            part: AudioPart::Kami,
-        });
-        let zunda_joka = get_audio_clip(AudioClipTarget::Joka {
-            voice: EmbeddedVoiceId::Zundamon,
-            part: AudioPart::Kami,
-        });
-        assert!(metan_joka.is_ok() && zunda_joka.is_ok());
-        assert_ne!(metan_joka, zunda_joka);
 
-        // 単体ポータブル .exe 向けに適切な容量（4MB〜20MB）に収まっていることを確認
+        // 話者間および丁寧読み／競技リズム間で別音声が正しく埋め込まれていることを確認
+        for style in ReadingStyle::ALL {
+            let metan_joka = get_audio_clip(AudioClipTarget::Joka {
+                voice: EmbeddedVoiceId::Metan,
+                style,
+                part: AudioPart::Kami,
+            });
+            let zunda_joka = get_audio_clip(AudioClipTarget::Joka {
+                voice: EmbeddedVoiceId::Zundamon,
+                style,
+                part: AudioPart::Kami,
+            });
+            assert!(metan_joka.is_ok() && zunda_joka.is_ok());
+            assert_ne!(metan_joka, zunda_joka);
+        }
+
+        for voice in EmbeddedVoiceId::ALL {
+            let polite_joka = get_audio_clip(AudioClipTarget::Joka {
+                voice,
+                style: ReadingStyle::Polite,
+                part: AudioPart::Kami,
+            });
+            let comp_joka = get_audio_clip(AudioClipTarget::Joka {
+                voice,
+                style: ReadingStyle::Competitive,
+                part: AudioPart::Kami,
+            });
+            assert!(polite_joka.is_ok() && comp_joka.is_ok());
+            assert_ne!(polite_joka, comp_joka);
+        }
+
+        // 単体ポータブル .exe 向けに適切な容量（12MiB〜40MiB）に収まっていることを確認
         assert!(
-            (4 * 1024 * 1024..=20 * 1024 * 1024).contains(&total_bytes),
+            (12 * 1024 * 1024..=40 * 1024 * 1024).contains(&total_bytes),
             "合計埋め込みサイズが不自然です: {total_bytes} bytes"
         );
     }
 
     #[test]
-    fn out_of_range_poem_ids_return_poem_not_found_for_all_voices() {
+    fn out_of_range_poem_ids_return_poem_not_found_for_all_voices_and_styles() {
         for voice in EmbeddedVoiceId::ALL {
-            for invalid_id in [0_u8, 101_u8, 255_u8] {
-                for part in [AudioPart::Kami, AudioPart::Shimo] {
-                    assert_eq!(
-                        get_audio_clip(AudioClipTarget::Poem {
-                            voice,
-                            poem_id: invalid_id,
-                            part,
-                        }),
-                        Err(AppError::PoemNotFound { id: invalid_id })
-                    );
+            for style in ReadingStyle::ALL {
+                for invalid_id in [0_u8, 101_u8, 255_u8] {
+                    for part in [AudioPart::Kami, AudioPart::Shimo] {
+                        assert_eq!(
+                            get_audio_clip(AudioClipTarget::Poem {
+                                voice,
+                                style,
+                                poem_id: invalid_id,
+                                part,
+                            }),
+                            Err(AppError::PoemNotFound { id: invalid_id })
+                        );
+                    }
                 }
             }
         }

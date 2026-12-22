@@ -32,6 +32,7 @@ export interface GoshikiSessionController {
   readonly snapshot: SessionSnapshot | null;
   readonly draftSettings: GameSettings;
   readonly localPlaybackStage: PlaybackStage;
+  readonly isKaeshiTransitioning: boolean;
   readonly isPreviewingVoice: boolean;
   readonly isBusy: boolean;
   readonly errorMessage: string | null;
@@ -62,6 +63,7 @@ export function useGoshikiSession(
   );
   const [localPlaybackStage, setLocalPlaybackStage] =
     useState<PlaybackStage>("idle");
+  const [isKaeshiTransitioning, setIsKaeshiTransitioning] = useState(false);
   const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -77,9 +79,8 @@ export function useGoshikiSession(
   const snapshotRef = useRef<SessionSnapshot | null>(snapshot);
   const mimeTypeRef = useRef<string>("audio/ogg");
   const sequencerRef = useRef<EmbeddedAudioSequencer | null>(null);
-  const autoAdvanceHandlerRef = useRef<() => void>(() => {
-    // 初期マウント直後に nextCardEffect が上書きするまでの安全ノーオペ
-  });
+  const autoAdvanceHandlerRef = useRef<(() => void) | null>(null);
+  const kaeshiAdvanceHandlerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     draftSettingsRef.current = draftSettings;
@@ -132,7 +133,15 @@ export function useGoshikiSession(
         }
       },
       onAutoAdvance: () => {
-        autoAdvanceHandlerRef.current();
+        autoAdvanceHandlerRef.current?.();
+      },
+      onKaeshiAdvance: () => {
+        kaeshiAdvanceHandlerRef.current?.();
+      },
+      onKaeshiTransitioningChange: (active: boolean) => {
+        if (mountedRef.current) {
+          setIsKaeshiTransitioning(active);
+        }
       },
       onError: (caught: unknown) => {
         if (mountedRef.current) {
@@ -391,7 +400,7 @@ export function useGoshikiSession(
     }
   }, [client, runSessionCommand, startPlaybackForSnapshot]);
 
-  const nextCard = useCallback(async (): Promise<void> => {
+  const advanceToNextCardDirect = useCallback(async (): Promise<void> => {
     actionSeqRef.current += 1;
     const actionId = actionSeqRef.current;
     stageSyncSeqRef.current += 1;
@@ -404,11 +413,47 @@ export function useGoshikiSession(
     }
   }, [client, runSessionCommand, startPlaybackForSnapshot]);
 
+  const nextCard = useCallback(async (): Promise<void> => {
+    const speech = draftSettingsRef.current.speech;
+    const snap = snapshotRef.current;
+    const seq = sequencerRef.current;
+    const isKaeshiMode =
+      speech.backend === "embedded" &&
+      speech.readingStyle === "competitive" &&
+      speech.competitiveFlow === "kaeshi";
+
+    if (
+      isKaeshiMode &&
+      snap !== null &&
+      snap.phase === "playing" &&
+      snap.currentCard !== null &&
+      seq !== null &&
+      !seq.isKaeshiTransitioning()
+    ) {
+      actionSeqRef.current += 1;
+      stageSyncSeqRef.current += 1;
+      isPreviewingRef.current = false;
+      setIsPreviewingVoice(false);
+      seq.updateSettings(speech);
+      const skipFinalSilence = snap.progress.remainingTargetCards === 0;
+      seq.playKaeshiAndAdvance(snap.currentCard.poem.id, { skipFinalSilence });
+      return;
+    }
+
+    await advanceToNextCardDirect();
+  }, [advanceToNextCardDirect]);
+
   useEffect(() => {
     autoAdvanceHandlerRef.current = () => {
       void nextCard();
     };
   }, [nextCard]);
+
+  useEffect(() => {
+    kaeshiAdvanceHandlerRef.current = () => {
+      void advanceToNextCardDirect();
+    };
+  }, [advanceToNextCardDirect]);
 
   const rereadCurrent = useCallback(
     async (part: ReadPart): Promise<void> => {
@@ -565,6 +610,7 @@ export function useGoshikiSession(
     snapshot,
     draftSettings,
     localPlaybackStage,
+    isKaeshiTransitioning,
     isPreviewingVoice,
     isBusy,
     errorMessage,

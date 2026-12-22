@@ -1,16 +1,24 @@
 import {
+  COMPETITIVE_FLOW_VALUES,
   EMBEDDED_VOICE_VALUES,
-  type EmbeddedAudioMeta,
-  type EmbeddedVoiceId,
+  KAESHI_PAUSE_MS_DEFAULT,
+  KAESHI_PAUSE_MS_MAX,
   PLAYBACK_RATE_MAX,
   PLAYBACK_RATE_MIN,
+  READING_STYLE_VALUES,
+  type CompetitiveFlow,
+  type EmbeddedAudioMeta,
+  type EmbeddedVoiceId,
+  type ReadingStyle,
   type SpeechBackendKind,
   type SpeechSettings,
 } from "../contracts/types";
 import {
   PLAYBACK_RATE_PRESETS,
+  formatCompetitiveFlowLabel,
   formatMsDuration,
   formatPlaybackRate,
+  formatReadingStyleLabel,
   formatVoiceLabel,
 } from "../utils/gameHelpers";
 
@@ -47,6 +55,8 @@ export function SpeechSettingsPanel({
   const profileById = new Map(
     (audioMeta?.voices ?? []).map((profile) => [profile.id, profile]),
   );
+  const isCompetitive = speech.readingStyle === "competitive";
+  const isKaeshiFlow = isCompetitive && speech.competitiveFlow === "kaeshi";
 
   return (
     <>
@@ -125,6 +135,132 @@ export function SpeechSettingsPanel({
                 );
               })}
             </div>
+
+            <div className="field-group">
+              <div className="field-label-row">
+                <span>読み上げモード</span>
+                <span className="field-value" data-testid="reading-style-value">
+                  {formatReadingStyleLabel(speech.readingStyle)}
+                </span>
+              </div>
+              <div
+                className="segmented-control"
+                role="radiogroup"
+                aria-label="読み上げモード切替"
+              >
+                {READING_STYLE_VALUES.map((style: ReadingStyle) => (
+                  <button
+                    key={style}
+                    type="button"
+                    role="radio"
+                    aria-checked={speech.readingStyle === style}
+                    className={`segmented-btn ${
+                      speech.readingStyle === style ? "segmented-btn--active" : ""
+                    }`}
+                    onClick={() => {
+                      patchSpeech({ readingStyle: style });
+                    }}
+                  >
+                    {formatReadingStyleLabel(style)}
+                  </button>
+                ))}
+              </div>
+              <span className="toggle-label-hint">
+                {isCompetitive
+                  ? "競技かるた風の節回し・下の句余韻（波音リツ教師ハミング合成）"
+                  : "明瞭で落ち着いた朗読調（学習・通常対戦向け）"}
+              </span>
+            </div>
+
+            {isCompetitive ? (
+              <div className="threshold-box" data-testid="competitive-mode-box">
+                <div className="field-label-row">
+                  <span>競技進行</span>
+                  <span className="field-value">
+                    {formatCompetitiveFlowLabel(speech.competitiveFlow)}
+                  </span>
+                </div>
+                <div
+                  className="segmented-control"
+                  role="radiogroup"
+                  aria-label="競技進行切替"
+                >
+                  {COMPETITIVE_FLOW_VALUES.map((flow: CompetitiveFlow) => (
+                    <button
+                      key={flow}
+                      type="button"
+                      role="radio"
+                      aria-checked={speech.competitiveFlow === flow}
+                      className={`segmented-btn ${
+                        speech.competitiveFlow === flow
+                          ? "segmented-btn--active"
+                          : ""
+                      }`}
+                      onClick={() => {
+                        patchSpeech({ competitiveFlow: flow });
+                      }}
+                    >
+                      {flow === "kaeshi" ? "返し連読（公式風）" : "1首完結"}
+                    </button>
+                  ))}
+                </div>
+                <p className="threshold-preview-text">
+                  {isKaeshiFlow
+                    ? "上の句で札取り待機し、次へで下の句（返し）→ 静寂 → 次首の上の句へ繋ぎます。"
+                    : "1首ごとに上の句 → 下の句を詠み切ってから次札へ進みます。"}
+                </p>
+
+                {isKaeshiFlow ? (
+                  <div className="field-group">
+                    <label
+                      htmlFor="kaeshi-pause-slider"
+                      className="field-label-row"
+                    >
+                      <span>返し → 次首上の句の間合い</span>
+                      <span
+                        className="field-value"
+                        data-testid="kaeshi-pause-value"
+                      >
+                        {formatMsDuration(speech.kaeshiPauseMs)}
+                      </span>
+                    </label>
+                    <input
+                      id="kaeshi-pause-slider"
+                      type="range"
+                      className="range-slider"
+                      min={0}
+                      max={KAESHI_PAUSE_MS_MAX}
+                      step={100}
+                      value={speech.kaeshiPauseMs}
+                      onChange={(event) => {
+                        patchSpeech({
+                          kaeshiPauseMs: Number(event.currentTarget.value),
+                        });
+                      }}
+                    />
+                  </div>
+                ) : null}
+
+                <div className="competitive-preset-row">
+                  <button
+                    type="button"
+                    className="subtle-action-btn"
+                    onClick={() => {
+                      patchSpeech({
+                        kamiToShimoPauseMs: 500,
+                        repeatShimoPauseMs: 400,
+                        kaeshiPauseMs: KAESHI_PAUSE_MS_DEFAULT,
+                      });
+                    }}
+                  >
+                    競技推奨の間合いを適用
+                  </button>
+                  <span className="toggle-label-hint">
+                    上下句 0.5秒・返し 1.0秒
+                  </span>
+                </div>
+              </div>
+            ) : null}
 
             {audioMeta !== null ? (
               <div className="audio-meta-note" data-testid="audio-meta-box">
@@ -235,7 +371,9 @@ export function SpeechSettingsPanel({
                 htmlFor="kami-shimo-pause-slider"
                 className="field-label-row"
               >
-                <span>上の句 → 下の句</span>
+                <span>
+                  上の句 → 下の句{isKaeshiFlow ? "（序歌用）" : ""}
+                </span>
                 <span className="field-value">
                   {formatMsDuration(speech.kamiToShimoPauseMs)}
                 </span>
@@ -259,6 +397,11 @@ export function SpeechSettingsPanel({
             <label className="toggle-row">
               <span className="toggle-text">
                 <span className="toggle-label-main">下の句を2回詠む</span>
+                {isKaeshiFlow ? (
+                  <span className="toggle-label-hint">
+                    返し連読の本試合は下の句を1回詠みます
+                  </span>
+                ) : null}
               </span>
               <span className="wa-switch">
                 <input

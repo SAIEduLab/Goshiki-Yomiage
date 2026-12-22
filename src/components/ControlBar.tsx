@@ -1,11 +1,14 @@
 import {
   EMBEDDED_VOICE_VALUES,
-  type EmbeddedAudioMeta,
-  type EmbeddedVoiceId,
   PLAYBACK_RATE_MAX,
   PLAYBACK_RATE_MIN,
+  READING_STYLE_VALUES,
+  type CompetitiveFlow,
+  type EmbeddedAudioMeta,
+  type EmbeddedVoiceId,
   type PlaybackStage,
   type ReadPart,
+  type ReadingStyle,
   type SessionPhase,
   type SessionProgress,
   type SpeechBackendKind,
@@ -13,6 +16,7 @@ import {
 import {
   PLAYBACK_RATE_PRESETS,
   formatPlaybackRate,
+  formatReadingStyleShortLabel,
   formatVoiceShortLabel,
 } from "../utils/gameHelpers";
 
@@ -23,11 +27,15 @@ export interface ControlBarProps {
   readonly selectedColorCount: number;
   readonly speechBackend: SpeechBackendKind;
   readonly selectedVoice: EmbeddedVoiceId;
+  readonly readingStyle: ReadingStyle;
+  readonly competitiveFlow: CompetitiveFlow;
+  readonly isKaeshiTransitioning: boolean;
   readonly playbackRate: number;
   readonly audioMeta: EmbeddedAudioMeta | null;
   readonly isBusy: boolean;
   readonly isPreviewingVoice: boolean;
   readonly onChangeVoice: (voice: EmbeddedVoiceId) => void;
+  readonly onChangeReadingStyle: (style: ReadingStyle) => void;
   readonly onChangePlaybackRate: (nextRate: number) => void;
   readonly onPrimaryAction: () => Promise<void>;
   readonly onReread: (part: ReadPart) => Promise<void>;
@@ -40,6 +48,10 @@ export interface ControlBarProps {
 function getPrimaryActionLabel(
   phase: SessionPhase,
   progress: SessionProgress | null,
+  speechBackend: SpeechBackendKind,
+  readingStyle: ReadingStyle,
+  competitiveFlow: CompetitiveFlow,
+  isKaeshiTransitioning: boolean,
 ): string {
   switch (phase) {
     case "idle":
@@ -48,7 +60,20 @@ function getPrimaryActionLabel(
       return "1枚目へ";
     case "playing":
     case "paused": {
-      if (progress !== null && progress.drawnTotal >= progress.totalCards) {
+      const isLastTarget =
+        progress !== null && progress.remainingTargetCards === 0;
+      const isKaeshiMode =
+        speechBackend === "embedded" &&
+        readingStyle === "competitive" &&
+        competitiveFlow === "kaeshi";
+
+      if (isKaeshiMode && isKaeshiTransitioning) {
+        return isLastTarget ? "スキップして完読" : "スキップして次へ";
+      }
+      if (isKaeshiMode && phase === "playing") {
+        return isLastTarget ? "返し詠み→完読" : "返し→次の札へ";
+      }
+      if (isLastTarget) {
         return "完読する";
       }
       return "次の札へ";
@@ -65,11 +90,15 @@ export function ControlBar({
   selectedColorCount,
   speechBackend,
   selectedVoice,
+  readingStyle,
+  competitiveFlow,
+  isKaeshiTransitioning,
   playbackRate,
   audioMeta,
   isBusy,
   isPreviewingVoice,
   onChangeVoice,
+  onChangeReadingStyle,
   onChangePlaybackRate,
   onPrimaryAction,
   onReread,
@@ -95,7 +124,14 @@ export function ControlBar({
     ((phase === "idle" || phase === "finished") && !isZeroColors);
   const canReset = phase !== "idle";
 
-  const primaryLabel = getPrimaryActionLabel(phase, progress);
+  const primaryLabel = getPrimaryActionLabel(
+    phase,
+    progress,
+    speechBackend,
+    readingStyle,
+    competitiveFlow,
+    isKaeshiTransitioning,
+  );
 
   return (
     <section className="control-dock" aria-label="読み上げ操作バー">
@@ -231,6 +267,28 @@ export function ControlBar({
             ))}
           </div>
 
+          <div
+            className="quick-voice-switch"
+            role="group"
+            aria-label="読み上げモードクイック切替"
+          >
+            {READING_STYLE_VALUES.map((style) => (
+              <button
+                key={style}
+                type="button"
+                aria-pressed={readingStyle === style}
+                className={`quick-voice-btn quick-style-btn--${style} ${
+                  readingStyle === style ? "quick-voice-btn--active" : ""
+                }`}
+                onClick={() => {
+                  onChangeReadingStyle(style);
+                }}
+              >
+                {formatReadingStyleShortLabel(style)}
+              </button>
+            ))}
+          </div>
+
           <label htmlFor="live-playback-rate" className="live-speed-label">
             <span>速度</span>
             <span className="speed-badge" data-testid="live-speed-value">
@@ -292,12 +350,15 @@ export function ControlBar({
           <span>
             <kbd className="kbd-cap">H</kbd> 画面保護
           </span>
+          <span>
+            <kbd className="kbd-cap">T</kbd> 現代語訳
+          </span>
         </div>
 
         <span className="credit-whisper" data-testid="voicevox-credit-footer">
           {audioMeta !== null
             ? audioMeta.combinedCreditText
-            : "VOICEVOX:四国めたん / VOICEVOX:ずんだもん"}
+            : "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ"}
         </span>
       </div>
     </section>

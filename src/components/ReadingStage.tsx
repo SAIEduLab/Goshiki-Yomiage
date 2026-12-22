@@ -6,6 +6,7 @@ import {
   type GameSettings,
   type Joka,
   type KamiVerse,
+  type KarafudaSettings,
   type PlaybackStage,
   type SessionPhase,
   type SessionProgress,
@@ -15,8 +16,8 @@ import {
   GOSHIKI_COLOR_META,
   describePlaybackStage,
   estimateDeckCounts,
-  formatKarafudaColorsSummary,
-  formatVoiceLabel,
+  formatKarafudaSourcesSummary,
+  formatReadingModeSummary,
   getLiveKarafudaGateStatus,
 } from "../utils/gameHelpers";
 import {
@@ -38,6 +39,7 @@ export interface ReadingStageProps {
   readonly phase: SessionPhase;
   readonly playbackStage: PlaybackStage;
   readonly settings: GameSettings;
+  readonly activeKarafuda: KarafudaSettings;
   readonly colorCounts: readonly ColorCount[];
   readonly joka: Joka | null;
   readonly currentCard: DrawnCard | null;
@@ -45,10 +47,12 @@ export interface ReadingStageProps {
   readonly progress: SessionProgress | null;
   readonly hideCardText: boolean;
   readonly showDiffHighlight: boolean;
+  readonly showTranslation: boolean;
   readonly writingMode: WritingMode;
   readonly isBusy: boolean;
   readonly onToggleHideCardText: () => void;
   readonly onToggleDiffHighlight: () => void;
+  readonly onToggleTranslation: () => void;
   readonly onChangeWritingMode: (mode: WritingMode) => void;
   readonly onStartSession: () => Promise<void>;
   readonly onResetSession: () => Promise<void>;
@@ -74,6 +78,7 @@ interface ParallelVerseBodyProps {
   readonly shimo: ShimoVerse;
   readonly playbackStage: PlaybackStage;
   readonly repeatShimo: boolean;
+  readonly isKaeshiPoemMode: boolean;
   readonly showDiffHighlight: boolean;
   readonly writingMode: WritingMode;
 }
@@ -83,10 +88,11 @@ function ParallelVerseBody({
   shimo,
   playbackStage,
   repeatShimo,
+  isKaeshiPoemMode,
   showDiffHighlight,
   writingMode,
 }: ParallelVerseBodyProps) {
-  const stageInfo = describePlaybackStage(playbackStage);
+  const stageInfo = describePlaybackStage(playbackStage, isKaeshiPoemMode);
   const kamiDiffs: readonly PhraseDiff[] = diffVersePhrases(
     kami.modernKana,
     kami.fudaKana,
@@ -106,60 +112,112 @@ function ParallelVerseBody({
     <>
       <div className="stage-rail" aria-live="polite">
         <div className="stage-rail-steps">
-          <span
-            className={`stage-step ${
-              playbackStage === "readingKami" ? "stage-step--active" : ""
-            }`}
-          >
-            上の句
-          </span>
-          <span className="stage-step--arrow" aria-hidden="true">
-            ・
-          </span>
-          <span
-            className={`stage-step ${
-              playbackStage === "pauseKamiToShimo" ? "stage-step--active" : ""
-            }`}
-          >
-            間合い
-          </span>
-          <span className="stage-step--arrow" aria-hidden="true">
-            ・
-          </span>
-          <span
-            className={`stage-step ${
-              playbackStage === "readingShimoFirst" ? "stage-step--active" : ""
-            }`}
-          >
-            下の句{repeatShimo ? "①" : ""}
-          </span>
-          {repeatShimo ? (
+          {isKaeshiPoemMode ? (
             <>
+              <span
+                className={`stage-step ${
+                  playbackStage === "readingKami" ? "stage-step--active" : ""
+                }`}
+              >
+                上の句
+              </span>
               <span className="stage-step--arrow" aria-hidden="true">
                 ・
               </span>
               <span
                 className={`stage-step ${
-                  playbackStage === "pauseShimoRepeat" ||
-                  playbackStage === "readingShimoSecond"
+                  playbackStage === "readingShimoFirst"
                     ? "stage-step--active"
                     : ""
                 }`}
               >
-                下の句②
+                返し（下の句）
+              </span>
+              <span className="stage-step--arrow" aria-hidden="true">
+                ・
+              </span>
+              <span
+                className={`stage-step ${
+                  playbackStage === "pauseShimoRepeat"
+                    ? "stage-step--active"
+                    : ""
+                }`}
+              >
+                静寂
+              </span>
+              <span className="stage-step--arrow" aria-hidden="true">
+                ・
+              </span>
+              <span
+                className={`stage-step ${
+                  playbackStage === "completed" ? "stage-step--active" : ""
+                }`}
+              >
+                完了
               </span>
             </>
-          ) : null}
-          <span className="stage-step--arrow" aria-hidden="true">
-            ・
-          </span>
-          <span
-            className={`stage-step ${
-              playbackStage === "completed" ? "stage-step--active" : ""
-            }`}
-          >
-            完了
-          </span>
+          ) : (
+            <>
+              <span
+                className={`stage-step ${
+                  playbackStage === "readingKami" ? "stage-step--active" : ""
+                }`}
+              >
+                上の句
+              </span>
+              <span className="stage-step--arrow" aria-hidden="true">
+                ・
+              </span>
+              <span
+                className={`stage-step ${
+                  playbackStage === "pauseKamiToShimo"
+                    ? "stage-step--active"
+                    : ""
+                }`}
+              >
+                間合い
+              </span>
+              <span className="stage-step--arrow" aria-hidden="true">
+                ・
+              </span>
+              <span
+                className={`stage-step ${
+                  playbackStage === "readingShimoFirst"
+                    ? "stage-step--active"
+                    : ""
+                }`}
+              >
+                下の句{repeatShimo ? "①" : ""}
+              </span>
+              {repeatShimo ? (
+                <>
+                  <span className="stage-step--arrow" aria-hidden="true">
+                    ・
+                  </span>
+                  <span
+                    className={`stage-step ${
+                      playbackStage === "pauseShimoRepeat" ||
+                      playbackStage === "readingShimoSecond"
+                        ? "stage-step--active"
+                        : ""
+                    }`}
+                  >
+                    下の句②
+                  </span>
+                </>
+              ) : null}
+              <span className="stage-step--arrow" aria-hidden="true">
+                ・
+              </span>
+              <span
+                className={`stage-step ${
+                  playbackStage === "completed" ? "stage-step--active" : ""
+                }`}
+              >
+                完了
+              </span>
+            </>
+          )}
         </div>
         <span className="stage-rail-label">{stageInfo.label}</span>
       </div>
@@ -326,6 +384,7 @@ export function ReadingStage({
   phase,
   playbackStage,
   settings,
+  activeKarafuda,
   colorCounts,
   joka,
   currentCard,
@@ -333,10 +392,12 @@ export function ReadingStage({
   progress,
   hideCardText,
   showDiffHighlight,
+  showTranslation,
   writingMode,
   isBusy,
   onToggleHideCardText,
   onToggleDiffHighlight,
+  onToggleTranslation,
   onChangeWritingMode,
   onStartSession,
   onResetSession,
@@ -346,31 +407,34 @@ export function ReadingStage({
     settings.karafuda,
     colorCounts,
   );
-  const stageInfo = describePlaybackStage(playbackStage);
+  const isKaeshiMode =
+    settings.speech.backend === "embedded" &&
+    settings.speech.readingStyle === "competitive" &&
+    settings.speech.competitiveFlow === "kaeshi";
+  const stageInfo = describePlaybackStage(
+    playbackStage,
+    isKaeshiMode && (phase === "playing" || phase === "paused"),
+  );
   const karafudaGate = getLiveKarafudaGateStatus(
-    settings.karafuda,
+    activeKarafuda,
     progress,
     currentCard,
   );
 
   const renderTopControls = () => (
     <div className="stage-top-bar">
-      <div className="stage-progress-text">
+      <div className="stage-progress-text" data-testid="stage-progress">
         {progress !== null ? (
           <>
             <span>
-              第{" "}
-              <strong>
-                {String(progress.drawnTotal)} / {String(progress.totalCards)}
-              </strong>{" "}
-              札
+              第 <strong>{String(progress.drawnTotal)}</strong> 札
             </span>
             <span>
               残り本札 <strong>{String(progress.remainingTargetCards)}</strong>
             </span>
-            {progress.totalKarafudaCards > 0 ? (
+            {activeKarafuda.enabled || progress.drawnKarafudaCards > 0 ? (
               <span className="stage-progress-karafuda">
-                空札 残 {String(progress.remainingKarafudaCards)}
+                お手つき <strong>{String(progress.drawnKarafudaCards)}</strong>
               </span>
             ) : null}
             {karafudaGate.state !== "none" ? (
@@ -423,6 +487,18 @@ export function ReadingStage({
         >
           差分 {showDiffHighlight ? "ON" : "OFF"}
         </button>
+
+        <button
+          type="button"
+          className={`subtle-action-btn ${
+            showTranslation ? "ghost-btn--active" : ""
+          }`}
+          aria-pressed={showTranslation}
+          onClick={onToggleTranslation}
+          title="和歌の現代語訳を表示／非表示にします（T）"
+        >
+          現代語訳 {showTranslation ? "ON" : "OFF"}
+        </button>
       </div>
     </div>
   );
@@ -472,36 +548,37 @@ export function ReadingStage({
                   本札<strong>{String(estimate.targetCount)}枚</strong>
                 </span>
                 <span className="idle-meta-item">
-                  空札
+                  お手つき
                   <strong>
-                    {estimate.isAllColorsSelected || estimate.estimatedKarafudaCount === 0
+                    {!estimate.isKarafudaActive
                       ? "なし"
                       : (() => {
-                          const colorNote =
-                            settings.karafuda.allowedColors !== null
-                              ? `・${formatKarafudaColorsSummary(settings.selectedColors, settings.karafuda.allowedColors)}`
-                              : "";
-                          const gateNote =
-                            settings.karafuda.activateBelowRemaining !== null
-                              ? `・残${String(settings.karafuda.activateBelowRemaining)}未満〜`
-                              : "";
-                          const detail = `${colorNote}${gateNote}`.replace(/^・/, "");
-                          return detail.length > 0
-                            ? `${String(estimate.estimatedKarafudaCount)}枚（${detail}）`
-                            : `${String(estimate.estimatedKarafudaCount)}枚`;
+                          const detailParts: string[] = [
+                            formatKarafudaSourcesSummary(
+                              settings.selectedColors,
+                              settings.karafuda,
+                            ),
+                          ];
+                          if (settings.karafuda.maxCount !== null) {
+                            detailParts.push(
+                              `上限${String(settings.karafuda.maxCount)}枚`,
+                            );
+                          }
+                          if (settings.karafuda.activateBelowRemaining !== null) {
+                            detailParts.push(
+                              `残${String(settings.karafuda.activateBelowRemaining)}未満〜`,
+                            );
+                          }
+                          return `${String(estimate.effectiveProbabilityPercent)}%（${detailParts.join("・")}）`;
                         })()}
                   </strong>
                 </span>
                 <span className="idle-meta-item">
                   序歌<strong>{settings.includeJoka ? "あり" : "なし"}</strong>
                 </span>
-                <span className="idle-meta-item">
+                <span className="idle-meta-item" data-testid="idle-reading-mode">
                   詠み手
-                  <strong>
-                    {settings.speech.backend === "embedded"
-                      ? formatVoiceLabel(settings.speech.voice)
-                      : "音声オフ"}
-                  </strong>
+                  <strong>{formatReadingModeSummary(settings.speech)}</strong>
                 </span>
               </div>
 
@@ -551,7 +628,7 @@ export function ReadingStage({
                     本札<strong>{String(progress.drawnTargetCards)}枚</strong>
                   </span>
                   <span className="idle-meta-item">
-                    空札<strong>{String(progress.drawnKarafudaCards)}枚</strong>
+                    お手つき<strong>{String(progress.drawnKarafudaCards)}枚</strong>
                   </span>
                 </div>
               ) : null}
@@ -562,7 +639,7 @@ export function ReadingStage({
                     最後の一首（#{String(lastCard.sequenceNumber)} ・ 第
                     {String(lastCard.poem.id)}番・
                     {GOSHIKI_COLOR_META[lastCard.poem.color].label}
-                    {lastCard.role === "karafuda" ? "・空札" : ""}）
+                    {lastCard.role === "karafuda" ? "・お手つき" : ""}）
                   </div>
                   <p className="kanji-verse-text">
                     {lastCard.poem.kami.kanji.join(" ")} ／{" "}
@@ -574,6 +651,17 @@ export function ReadingStage({
                       （{lastCard.poem.authorKana}）
                     </span>
                   </div>
+                  {showTranslation ? (
+                    <div
+                      className="translation-block"
+                      data-testid="finished-modern-translation"
+                    >
+                      <span className="translation-label">現代語訳</span>
+                      <p className="translation-text">
+                        {lastCard.poem.modernTranslation}
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -650,7 +738,8 @@ export function ReadingStage({
                   kami={joka.kami}
                   shimo={joka.shimo}
                   playbackStage={playbackStage}
-                  repeatShimo={settings.speech.repeatShimo}
+                  repeatShimo={isKaeshiMode || settings.speech.repeatShimo}
+                  isKaeshiPoemMode={false}
                   showDiffHighlight={showDiffHighlight}
                   writingMode={writingMode}
                 />
@@ -665,11 +754,24 @@ export function ReadingStage({
                       <span className="author-name">{joka.author}</span>
                       <span className="author-kana">（{joka.authorKana}）</span>
                     </div>
+                    {showTranslation ? (
+                      <div
+                        className="translation-block"
+                        data-testid="joka-modern-translation"
+                      >
+                        <span className="translation-label">現代語訳</span>
+                        <p className="translation-text">
+                          {joka.modernTranslation}
+                        </p>
+                      </div>
+                    ) : null}
                   </div>
                   <div className="kimariji-card-box">
                     <span className="aux-section-label">次へ</span>
                     <p className="kanji-verse-text">
-                      序歌が終わったら Space または「1枚目へ」で試合を始めます。
+                      {isKaeshiMode
+                        ? "序歌の下の句2回目と静寂のあと、自動で1首目の上の句へ進みます（Space で即開始も可）。"
+                        : "序歌が終わったら Space または「1枚目へ」で試合を始めます。"}
                     </p>
                   </div>
                 </div>
@@ -702,8 +804,11 @@ export function ReadingStage({
         currentCard={currentCard}
         playbackStage={playbackStage}
         settings={settings}
+        activeKarafuda={activeKarafuda}
+        isKaeshiPoemMode={isKaeshiMode}
         hideCardText={hideCardText}
         showDiffHighlight={showDiffHighlight}
+        showTranslation={showTranslation}
         writingMode={writingMode}
         onToggleHideCardText={onToggleHideCardText}
       />
@@ -715,8 +820,11 @@ interface ActiveReadingCardProps {
   readonly currentCard: DrawnCard;
   readonly playbackStage: PlaybackStage;
   readonly settings: GameSettings;
+  readonly activeKarafuda: KarafudaSettings;
+  readonly isKaeshiPoemMode: boolean;
   readonly hideCardText: boolean;
   readonly showDiffHighlight: boolean;
+  readonly showTranslation: boolean;
   readonly writingMode: WritingMode;
   readonly onToggleHideCardText: () => void;
 }
@@ -729,20 +837,35 @@ function ActiveReadingCard({
   currentCard,
   playbackStage,
   settings,
+  activeKarafuda,
+  isKaeshiPoemMode,
   hideCardText,
   showDiffHighlight,
+  showTranslation,
   writingMode,
   onToggleHideCardText,
 }: ActiveReadingCardProps) {
   const [isManuallyRevealed, setIsManuallyRevealed] = useState(false);
-  const stageInfo = describePlaybackStage(playbackStage);
+  const [hasReachedCompleted, setHasReachedCompleted] = useState(
+    () => playbackStage === "completed",
+  );
+  if (playbackStage === "completed" && !hasReachedCompleted) {
+    setHasReachedCompleted(true);
+  }
+  const stageInfo = describePlaybackStage(playbackStage, isKaeshiPoemMode);
 
   const { poem, role, sequenceNumber, dynamicKimariji } = currentCard;
   const colorMeta = GOSHIKI_COLOR_META[poem.color];
+  const isKaeshiStage =
+    isKaeshiPoemMode &&
+    (playbackStage === "readingShimoFirst" ||
+      playbackStage === "pauseShimoRepeat");
   const isRoleVisible =
-    settings.karafuda.revealRoleImmediately ||
-    !settings.karafuda.enabled ||
+    activeKarafuda.revealRoleImmediately ||
+    !activeKarafuda.enabled ||
     playbackStage === "completed" ||
+    hasReachedCompleted ||
+    isKaeshiStage ||
     isManuallyRevealed;
   const isKarafudaRevealed = role === "karafuda" && isRoleVisible;
 
@@ -775,9 +898,11 @@ function ActiveReadingCard({
           >
             <span>空札・お手つき注意</span>
             <span className="karafuda-alert-sub">
-              {settings.karafuda.allowedColors !== null
-                ? `空札指定色「${colorMeta.label}」の札です`
-                : `未選択色「${colorMeta.label}」の札です`}
+              {currentCard.karafudaSource === "alreadyRead"
+                ? `既に詠んだ「${colorMeta.label}」の本札です（お手つき注意）`
+                : activeKarafuda.allowedColors !== null
+                  ? `空札指定色「${colorMeta.label}」の札です`
+                  : `未選択色「${colorMeta.label}」の札です`}
             </span>
           </div>
         ) : null}
@@ -849,6 +974,7 @@ function ActiveReadingCard({
               shimo={poem.shimo}
               playbackStage={playbackStage}
               repeatShimo={settings.speech.repeatShimo}
+              isKaeshiPoemMode={isKaeshiPoemMode}
               showDiffHighlight={showDiffHighlight}
               writingMode={writingMode}
             />
@@ -863,6 +989,15 @@ function ActiveReadingCard({
                   <span className="author-name">{poem.author}</span>
                   <span className="author-kana">（{poem.authorKana}）</span>
                 </div>
+                {showTranslation ? (
+                  <div
+                    className="translation-block"
+                    data-testid="poem-modern-translation"
+                  >
+                    <span className="translation-label">現代語訳</span>
+                    <p className="translation-text">{poem.modernTranslation}</p>
+                  </div>
+                ) : null}
               </div>
 
               <div className="kimariji-card-box">

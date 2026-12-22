@@ -68,7 +68,7 @@ jobs:
           }
           ffprobe -version | Select-Object -First 1
 
-      - name: Verify all 404 embedded audio clips
+      - name: Verify all 808 embedded audio clips
         run: python scripts/bake-audio.py --verify-only
 
   rust-and-portable-build:
@@ -117,7 +117,7 @@ jobs:
       - name: Build portable Windows EXE
         run: npm.cmd run tauri:build:portable
 
-      - name: Verify portable EXE size and 404 OpusHead clips
+      - name: Verify portable EXE size and 808 OpusHead clips
         run: node scripts/verify-repo-integrity.mjs --verify-exe
 
       - name: Upload portable EXE artifact

@@ -628,4 +628,116 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn all_101_modern_translations_meet_quality_and_uniqueness_standards() {
+        const FORBIDDEN_CHARS: [char; 18] = [
+            '\n', '\r', '\t', '※', '【', '】', '(', ')', '[', ']', '!', '?', '"', '\'', '（', '）',
+            '［', '］',
+        ];
+        const FORBIDDEN_SUBSTRINGS: [&str; 6] = [
+            "TODO",
+            "FIXME",
+            "です。",
+            "ます。",
+            "ました。",
+            "でしょうか",
+        ];
+
+        let mut unique_translations: BTreeSet<&str> = BTreeSet::new();
+
+        let assert_valid = |label: &str, text: &str| {
+            assert!(!text.is_empty(), "{label} の現代語訳が空");
+            assert_eq!(
+                text.trim(),
+                text,
+                "{label} の現代語訳に前後空白が含まれている: {text:?}"
+            );
+            let char_len = text.chars().count();
+            assert!(
+                (20..=105).contains(&char_len),
+                "{label} の現代語訳文字数が 20..=105 の範囲外 ({char_len}文字): {text}"
+            );
+            assert!(
+                text.ends_with('。'),
+                "{label} の現代語訳が全角句点「。」で終わっていない: {text}"
+            );
+            for ch in FORBIDDEN_CHARS {
+                assert!(
+                    !text.contains(ch),
+                    "{label} の現代語訳に禁止文字 {ch:?} が含まれている: {text}"
+                );
+            }
+            for substr in FORBIDDEN_SUBSTRINGS {
+                assert!(
+                    !text.contains(substr),
+                    "{label} の現代語訳に禁止表現 {substr:?} が含まれている: {text}"
+                );
+            }
+        };
+
+        for seed in all_poem_seeds() {
+            let label = format!("歌番号 {}", seed.id);
+            assert_valid(&label, seed.modern_translation);
+            assert!(
+                unique_translations.insert(seed.modern_translation),
+                "{label} の現代語訳が他首と重複している"
+            );
+            let poem = Poem::from_seed(seed);
+            assert_eq!(poem.modern_translation, seed.modern_translation);
+        }
+
+        let j_seed = joka_seed();
+        assert_valid("序歌", j_seed.modern_translation);
+        assert!(
+            unique_translations.insert(j_seed.modern_translation),
+            "序歌の現代語訳が他首と重複している"
+        );
+        assert_eq!(joka().modern_translation, j_seed.modern_translation);
+
+        assert_eq!(
+            unique_translations.len(),
+            101,
+            "全100首＋序歌（101件）の現代語訳が完全に一意であること"
+        );
+
+        // 代表歌のスポット検証（古語定説解釈の要所）
+        let p1 = poem_by_id(1).unwrap();
+        assert!(p1.modern_translation.contains("仮小屋"));
+        assert!(p1.modern_translation.contains("苫"));
+
+        let p5 = poem_by_id(5).unwrap();
+        assert!(p5.modern_translation.contains("紅葉"));
+        assert!(p5.modern_translation.contains("鹿"));
+
+        let p17 = poem_by_id(17).unwrap();
+        assert!(p17.modern_translation.contains("絞り染め"));
+
+        let p22 = poem_by_id(22).unwrap();
+        assert!(p22.modern_translation.contains("荒らす"));
+
+        let p44 = poem_by_id(44).unwrap();
+        assert!(p44.modern_translation.contains("恨まずにすんだ"));
+
+        let p61 = poem_by_id(61).unwrap();
+        assert!(p61.modern_translation.contains("九重"));
+
+        let p77 = poem_by_id(77).unwrap();
+        assert!(p77.modern_translation.contains("急流"));
+        assert!(p77.modern_translation.contains("逢おう"));
+
+        let p91 = poem_by_id(91).unwrap();
+        assert!(p91.modern_translation.contains("こおろぎ"));
+
+        let p93 = poem_by_id(93).unwrap();
+        assert!(p93.modern_translation.contains("愛おしい"));
+
+        let p100 = poem_by_id(100).unwrap();
+        assert!(p100.modern_translation.contains("しのぶ草"));
+        assert!(p100.modern_translation.contains("昔"));
+
+        let j = joka();
+        assert!(j.modern_translation.contains("難波"));
+        assert!(j.modern_translation.contains("冬ごもり"));
+    }
 }

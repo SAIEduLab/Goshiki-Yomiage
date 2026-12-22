@@ -4,6 +4,15 @@ use thiserror::Error;
 /// Tauri イベント名定数（フロントエンド `src/contracts/types.ts` と 1:1 一致）
 pub const SESSION_UPDATED_EVENT: &str = "goshiki://session-updated";
 
+/// お手つき札（空札）の1ドローあたり最大出現確率（%）
+pub const KARAFUDA_PROBABILITY_MAX: u8 = 80;
+
+/// 競技リズム・返し連読時の標準静寂間合い（ms）
+pub const KAESHI_PAUSE_MS_DEFAULT: u32 = 1000;
+
+/// 競技リズム・返し連読時の最大静寂間合い（ms）
+pub const KAESHI_PAUSE_MS_MAX: u32 = 5000;
+
 /// 五色百人一首（TOSS公式配分）の5色
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +89,8 @@ pub struct PoemSeed {
     pub kami: KamiVerseSeed,
     /// 下の句（7-7）
     pub shimo: ShimoVerseSeed,
+    /// 現代語訳（鑑賞訳・常体）
+    pub modern_translation: &'static str,
 }
 
 /// 静的序歌データ定義用型（難波津の歌）
@@ -90,6 +101,8 @@ pub struct JokaSeed {
     pub author_kana: &'static str,
     pub kami: KamiVerseSeed,
     pub shimo: ShimoVerseSeed,
+    /// 現代語訳（鑑賞訳・常体）
+    pub modern_translation: &'static str,
 }
 
 /// 実行時・IPCシリアライズ用の上の句（5-7-5）
@@ -145,6 +158,7 @@ pub struct Poem {
     pub kimariji_standard: String,
     pub kami: KamiVerse,
     pub shimo: ShimoVerse,
+    pub modern_translation: String,
 }
 
 impl Poem {
@@ -157,6 +171,7 @@ impl Poem {
             kimariji_standard: seed.kimariji_standard.to_owned(),
             kami: KamiVerse::from(&seed.kami),
             shimo: ShimoVerse::from(&seed.shimo),
+            modern_translation: seed.modern_translation.to_owned(),
         }
     }
 
@@ -175,6 +190,7 @@ pub struct Joka {
     pub author_kana: String,
     pub kami: KamiVerse,
     pub shimo: ShimoVerse,
+    pub modern_translation: String,
 }
 
 impl Joka {
@@ -185,6 +201,7 @@ impl Joka {
             author_kana: seed.author_kana.to_owned(),
             kami: KamiVerse::from(&seed.kami),
             shimo: ShimoVerse::from(&seed.shimo),
+            modern_translation: seed.modern_translation.to_owned(),
         }
     }
 }
@@ -212,6 +229,52 @@ impl EmbeddedVoiceId {
     }
 }
 
+/// 読み上げスタイル（丁寧読み / 競技リズム）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadingStyle {
+    /// 丁寧読み（標準・落ち着いた短歌朗読）
+    Polite,
+    /// 競技リズム（競技会・練習動画準拠の読唱リズム＆下の句余韻）
+    Competitive,
+}
+
+impl ReadingStyle {
+    /// 全読み上げスタイル（表示順）
+    pub const ALL: [Self; 2] = [Self::Polite, Self::Competitive];
+
+    /// 日本語ラベル
+    pub const fn label_ja(self) -> &'static str {
+        match self {
+            Self::Polite => "丁寧読み",
+            Self::Competitive => "競技リズム",
+        }
+    }
+}
+
+/// 競技リズム選択時の進行フロー（1首完結 / 返し連読）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompetitiveFlow {
+    /// 1首完結（上の句 → 下の句 → 次札）
+    Single,
+    /// 返し連読（前首の下の句余韻 → 静寂間合い → 次首の上の句を連続進行）
+    Kaeshi,
+}
+
+impl CompetitiveFlow {
+    /// 全競技進行フロー（表示順）
+    pub const ALL: [Self; 2] = [Self::Single, Self::Kaeshi];
+
+    /// 日本語ラベル
+    pub const fn label_ja(self) -> &'static str {
+        match self {
+            Self::Single => "1首完結",
+            Self::Kaeshi => "返し連読",
+        }
+    }
+}
+
 /// 音声クリップの上の句／下の句区分
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -230,16 +293,18 @@ pub enum AudioPart {
 pub enum AudioClipTarget {
     Poem {
         voice: EmbeddedVoiceId,
+        style: ReadingStyle,
         poem_id: u8,
         part: AudioPart,
     },
     Joka {
         voice: EmbeddedVoiceId,
+        style: ReadingStyle,
         part: AudioPart,
     },
 }
 
-/// 内蔵話者1名分のプロファイル情報
+/// 内蔵話者1名分のプロファイル情報（2スタイル合計 404 クリップ）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddedVoiceProfile {
@@ -250,7 +315,9 @@ pub struct EmbeddedVoiceProfile {
     pub clip_count: u32,
 }
 
-/// コンパイル時埋め込み音声のメタデータ（2話者・計404クリップ）
+/// コンパイル時埋め込み音声のメタデータ（2話者 × 2スタイル ＝ 計808クリップ）
+///
+/// 合算クレジットは `"VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ"` を用いる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddedAudioMeta {
@@ -285,28 +352,39 @@ pub struct CatalogResponse {
 pub enum CardRole {
     /// 選択中の色に含まれる本札（取り札）
     Target,
-    /// 未選択色から混ぜられた空札（お手つき誘発用）
+    /// お手つき誘発用の空札（未選択色または既読本札から抽選）
     Karafuda,
 }
 
-/// 空札の混入プリセット
+/// 空札（お手つき札）の出どころ区分
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KarafudaSource {
+    /// 未選択色（または許可指定色）プールから抽選された空札
+    UnselectedColor,
+    /// 既に詠み終えた本札から再抽選されたお手つき札
+    AlreadyRead,
+}
+
+/// お手つき札（空札）の出現確率プリセット
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KarafudaPreset {
     /// 空札なし（0%）
     None,
-    /// 控えめ（ターゲット枚数の15%）
+    /// 控えめ（各ドロー 15%）
     Light,
-    /// 標準（ターゲット枚数の25%）
+    /// 標準（各ドロー 25%）
     Standard,
-    /// 多め（ターゲット枚数の50%）
+    /// 多め（各ドロー 50%）
     Heavy,
-    /// カスタム割合
+    /// カスタム確率
     Custom,
 }
 
 impl KarafudaPreset {
-    pub const fn default_ratio_percent(self) -> u8 {
+    /// プリセットに対応する既定の出現確率（%）
+    pub const fn default_probability_percent(self) -> u8 {
         match self {
             Self::None => 0,
             Self::Light => 15,
@@ -316,23 +394,23 @@ impl KarafudaPreset {
     }
 }
 
-/// お手つき誘発（空札）設定
+/// お手つき誘発（空札）設定（各ドローの独立確率抽選＋既読本札対応）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KarafudaSettings {
     pub enabled: bool,
     pub preset: KarafudaPreset,
-    /// ターゲット札枚数に対する空札割合（0..=100、`fixed_count` が `None` のときに有効）
-    pub ratio_percent: u8,
-    /// 空札の最大枚数上限（None はプール上限まで、`fixed_count` が `None` のときに有効）
+    /// 各ドローでのお手つき札出現確率（0..=80、デフォルト 0）
+    pub probability_percent: u8,
+    /// 1試合のお手つき札上限枚数（None はプール上限まで、0..=100）
     pub max_count: Option<u8>,
-    /// 空札の直接枚数指定（None: 割合モード / Some(N) [0..=100]: プール上限までちょうどN枚混入）
-    pub fixed_count: Option<u8>,
-    /// 読み上げ中から空札バッジを即座に表示するか
+    /// 既に詠んだ本札もお手つき候補に含めるか（デフォルト false）
+    pub include_already_read: bool,
+    /// 読み上げ中から空札バッジを即座に表示するか（デフォルト true）
     pub reveal_role_immediately: bool,
-    /// 空札の混入開始しきい値（None: 最初から混入 / Some(N) [2..=100]: 残り本札がN枚を切ってから［残りN-1枚以下］混入開始）
+    /// 空札の混入開始しきい値（None: 最初から抽選 / Some(N) [2..=100]: 残り本札がN枚を切ってから［残りN-1枚以下］抽選開始）
     pub activate_below_remaining: Option<u32>,
-    /// 空札候補として許可する色（None: 自動［未選択色すべて］ / Some(colors): 指定色のみ［本札色と重複する色は除外］）
+    /// 空札候補として許可する色（None: 自動［未選択色すべて］ / Some(colors): 指定色のみ［空配列可、本札色と重複する色は除外］）
     pub allowed_colors: Option<Vec<Color>>,
 }
 
@@ -341,9 +419,9 @@ impl Default for KarafudaSettings {
         Self {
             enabled: false,
             preset: KarafudaPreset::None,
-            ratio_percent: 0,
+            probability_percent: 0,
             max_count: None,
-            fixed_count: None,
+            include_already_read: false,
             reveal_role_immediately: true,
             activate_below_remaining: None,
             allowed_colors: None,
@@ -361,7 +439,7 @@ pub enum SpeechBackendKind {
     Off,
 }
 
-/// 内蔵音声・進行タイミング設定
+/// 内蔵音声・読み上げスタイル・進行タイミング設定
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechSettings {
@@ -369,6 +447,12 @@ pub struct SpeechSettings {
     pub backend: SpeechBackendKind,
     /// 内蔵読み手話者（Metan: 四国めたん / Zundamon: ずんだもん）
     pub voice: EmbeddedVoiceId,
+    /// 読み上げスタイル（Polite: 丁寧読み / Competitive: 競技リズム）
+    pub reading_style: ReadingStyle,
+    /// 競技リズム選択時の進行フロー（Single: 1首完結 / Kaeshi: 返し連読）
+    pub competitive_flow: CompetitiveFlow,
+    /// 返し連読時の前首下の句余韻→次首上の句の静寂間合い（0..=5000ms、デフォルト 1000ms）
+    pub kaeshi_pause_ms: u32,
     /// 再生速度倍率（0.60..=1.80、デフォルト 1.00、ピッチ維持リアルタイム調整）
     pub playback_rate: f64,
     /// 音量（0.0..=1.0、デフォルト 1.0）
@@ -390,6 +474,9 @@ impl Default for SpeechSettings {
         Self {
             backend: SpeechBackendKind::Embedded,
             voice: EmbeddedVoiceId::Metan,
+            reading_style: ReadingStyle::Polite,
+            competitive_flow: CompetitiveFlow::Single,
+            kaeshi_pause_ms: KAESHI_PAUSE_MS_DEFAULT,
             playback_rate: 1.0,
             volume: 1.0,
             kami_to_shimo_pause_ms: 1200,
@@ -428,10 +515,10 @@ impl GameSettings {
         if self.selected_colors.is_empty() {
             return Err(AppError::NoColorsSelected);
         }
-        if self.karafuda.ratio_percent > 100 {
+        if self.karafuda.probability_percent > KARAFUDA_PROBABILITY_MAX {
             return Err(AppError::InvalidSettings {
-                field: "karafuda.ratioPercent".to_owned(),
-                message: "0〜100 の範囲で指定してください".to_owned(),
+                field: "karafuda.probabilityPercent".to_owned(),
+                message: "0〜80 の範囲で指定してください".to_owned(),
             });
         }
         if let Some(max_count) = self.karafuda.max_count
@@ -439,14 +526,6 @@ impl GameSettings {
         {
             return Err(AppError::InvalidSettings {
                 field: "karafuda.maxCount".to_owned(),
-                message: "0〜100 の範囲で指定してください".to_owned(),
-            });
-        }
-        if let Some(fixed_count) = self.karafuda.fixed_count
-            && fixed_count > 100
-        {
-            return Err(AppError::InvalidSettings {
-                field: "karafuda.fixedCount".to_owned(),
                 message: "0〜100 の範囲で指定してください".to_owned(),
             });
         }
@@ -466,6 +545,12 @@ impl GameSettings {
 impl SpeechSettings {
     /// 音声・タイミング設定の範囲検証
     pub fn validate(&self) -> Result<(), AppError> {
+        if self.kaeshi_pause_ms > KAESHI_PAUSE_MS_MAX {
+            return Err(AppError::InvalidSettings {
+                field: "speech.kaeshiPauseMs".to_owned(),
+                message: "0〜5000ms の範囲で指定してください".to_owned(),
+            });
+        }
         if !self.playback_rate.is_finite() || !(0.60..=1.80).contains(&self.playback_rate) {
             return Err(AppError::InvalidSettings {
                 field: "speech.playbackRate".to_owned(),
@@ -533,7 +618,7 @@ pub enum ReadPart {
     ShimoOnly,
 }
 
-/// 1枚分の読み札（本札／空札と動的決まり字を含む）
+/// 1枚分の読み札（本札／空札と出どころ・動的決まり字を含む）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawnCard {
@@ -541,22 +626,28 @@ pub struct DrawnCard {
     pub sequence_number: u32,
     pub poem: Poem,
     pub role: CardRole,
+    /// 空札（お手つき札）の出どころ区分（本札の場合は `None`）
+    pub karafuda_source: Option<KarafudaSource>,
     /// 選択中色セットにおける動的決まり字
     pub dynamic_kimariji: String,
 }
 
-/// セッション進行カウンタ
+/// セッション進行カウンタ（事前ノルマ・ネタバレ残数を排した動的進行モデル）
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionProgress {
+    /// これまでに詠んだ総札数（本札＋空札）
     pub drawn_total: u32,
-    pub total_cards: u32,
+    /// 選択色に含まれる本札の総枚数
     pub total_target_cards: u32,
+    /// これまでに詠んだ本札の枚数
     pub drawn_target_cards: u32,
+    /// 残り本札の枚数（0 で試合完了）
     pub remaining_target_cards: u32,
-    pub total_karafuda_cards: u32,
+    /// これまでに詠んだお手つき札（空札）の枚数
     pub drawn_karafuda_cards: u32,
-    pub remaining_karafuda_cards: u32,
+    /// 現在利用可能なお手つき候補プールの枚数
+    pub karafuda_pool_size: u32,
 }
 
 /// フロントエンドへ返却・イベント配信するセッションの完全スナップショット
@@ -601,8 +692,19 @@ mod tests {
         let settings = GameSettings::default();
         assert!(settings.validate().is_ok());
         assert!(!settings.include_joka);
+        assert!(!settings.karafuda.enabled);
+        assert_eq!(settings.karafuda.preset, KarafudaPreset::None);
+        assert_eq!(settings.karafuda.probability_percent, 0);
+        assert_eq!(settings.karafuda.max_count, None);
+        assert!(!settings.karafuda.include_already_read);
+        assert!(settings.karafuda.reveal_role_immediately);
+        assert_eq!(settings.karafuda.activate_below_remaining, None);
+        assert_eq!(settings.karafuda.allowed_colors, None);
         assert_eq!(settings.speech.backend, SpeechBackendKind::Embedded);
         assert_eq!(settings.speech.voice, EmbeddedVoiceId::Metan);
+        assert_eq!(settings.speech.reading_style, ReadingStyle::Polite);
+        assert_eq!(settings.speech.competitive_flow, CompetitiveFlow::Single);
+        assert_eq!(settings.speech.kaeshi_pause_ms, KAESHI_PAUSE_MS_DEFAULT);
         assert!((settings.speech.playback_rate - 1.0).abs() < f64::EPSILON);
     }
 
@@ -613,6 +715,15 @@ mod tests {
             ..GameSettings::default()
         };
         assert_eq!(settings.validate(), Err(AppError::NoColorsSelected));
+    }
+
+    #[test]
+    fn karafuda_preset_probabilities_match_specification() {
+        assert_eq!(KarafudaPreset::None.default_probability_percent(), 0);
+        assert_eq!(KarafudaPreset::Light.default_probability_percent(), 15);
+        assert_eq!(KarafudaPreset::Standard.default_probability_percent(), 25);
+        assert_eq!(KarafudaPreset::Heavy.default_probability_percent(), 50);
+        assert_eq!(KarafudaPreset::Custom.default_probability_percent(), 25);
     }
 
     #[test]
@@ -636,37 +747,60 @@ mod tests {
         }
 
         settings.karafuda.activate_below_remaining = Some(5);
-        settings.karafuda.fixed_count = Some(7);
+        settings.karafuda.probability_percent = 30;
+        settings.karafuda.include_already_read = true;
         settings.karafuda.allowed_colors = Some(vec![Color::Pink, Color::Green]);
         let json = serde_json::to_value(&settings.karafuda).unwrap();
         assert_eq!(json["activateBelowRemaining"], 5);
-        assert_eq!(json["fixedCount"], 7);
+        assert_eq!(json["probabilityPercent"], 30);
+        assert_eq!(json["includeAlreadyRead"], true);
         assert_eq!(json["allowedColors"], serde_json::json!(["pink", "green"]));
+        assert!(json.get("ratioPercent").is_none());
+        assert!(json.get("fixedCount").is_none());
     }
 
     #[test]
-    fn karafuda_fixed_count_and_allowed_colors_validate_and_serialize() {
+    fn karafuda_probability_max_count_and_allowed_colors_validate_and_serialize() {
         let mut settings = GameSettings::default();
-        assert_eq!(settings.karafuda.fixed_count, None);
+        assert_eq!(settings.karafuda.probability_percent, 0);
+        assert_eq!(settings.karafuda.max_count, None);
         assert_eq!(settings.karafuda.allowed_colors, None);
-        for valid in [0_u8, 1, 10, 80, 100] {
-            settings.karafuda.fixed_count = Some(valid);
+
+        for valid_prob in [0_u8, 15, 25, 50, KARAFUDA_PROBABILITY_MAX] {
+            settings.karafuda.probability_percent = valid_prob;
             assert!(settings.validate().is_ok());
         }
-        settings.karafuda.fixed_count = Some(101);
+        for invalid_prob in [81_u8, 100, 255] {
+            settings.karafuda.probability_percent = invalid_prob;
+            assert!(matches!(
+                settings.validate(),
+                Err(AppError::InvalidSettings { ref field, .. })
+                    if field == "karafuda.probabilityPercent"
+            ));
+        }
+        settings.karafuda.probability_percent = 25;
+
+        for valid_max in [0_u8, 1, 10, 80, 100] {
+            settings.karafuda.max_count = Some(valid_max);
+            assert!(settings.validate().is_ok());
+        }
+        settings.karafuda.max_count = Some(101);
         assert!(matches!(
             settings.validate(),
             Err(AppError::InvalidSettings { ref field, .. })
-                if field == "karafuda.fixedCount"
+                if field == "karafuda.maxCount"
         ));
-        settings.karafuda.fixed_count = None;
+        settings.karafuda.max_count = None;
+
         let json = serde_json::to_value(&settings.karafuda).unwrap();
-        assert!(json["fixedCount"].is_null());
+        assert_eq!(json["probabilityPercent"], 25);
+        assert!(json["maxCount"].is_null());
+        assert_eq!(json["includeAlreadyRead"], false);
         assert!(json["allowedColors"].is_null());
     }
 
     #[test]
-    fn playback_rate_out_of_range_is_rejected() {
+    fn playback_rate_and_kaeshi_pause_out_of_range_are_rejected() {
         let mut settings = GameSettings::default();
         settings.speech.playback_rate = 0.50;
         assert!(matches!(
@@ -678,28 +812,43 @@ mod tests {
             settings.validate(),
             Err(AppError::InvalidSettings { ref field, .. }) if field == "speech.playbackRate"
         ));
+        settings.speech.playback_rate = 1.0;
+
+        for valid_kaeshi in [0_u32, 1000, KAESHI_PAUSE_MS_MAX] {
+            settings.speech.kaeshi_pause_ms = valid_kaeshi;
+            assert!(settings.validate().is_ok());
+        }
+        settings.speech.kaeshi_pause_ms = KAESHI_PAUSE_MS_MAX + 1;
+        assert!(matches!(
+            settings.validate(),
+            Err(AppError::InvalidSettings { ref field, .. }) if field == "speech.kaeshiPauseMs"
+        ));
     }
 
     #[test]
-    fn audio_clip_target_serializes_with_camel_case_fields() {
+    fn audio_clip_target_serializes_with_camel_case_fields_and_style() {
         let poem_target = AudioClipTarget::Poem {
             voice: EmbeddedVoiceId::Metan,
+            style: ReadingStyle::Competitive,
             poem_id: 17,
             part: AudioPart::Kami,
         };
         let poem_json = serde_json::to_value(poem_target).unwrap();
         assert_eq!(poem_json["kind"], "poem");
         assert_eq!(poem_json["voice"], "metan");
+        assert_eq!(poem_json["style"], "competitive");
         assert_eq!(poem_json["poemId"], 17);
         assert_eq!(poem_json["part"], "kami");
 
         let joka_target = AudioClipTarget::Joka {
             voice: EmbeddedVoiceId::Zundamon,
+            style: ReadingStyle::Polite,
             part: AudioPart::Shimo,
         };
         let joka_json = serde_json::to_value(joka_target).unwrap();
         assert_eq!(joka_json["kind"], "joka");
         assert_eq!(joka_json["voice"], "zundamon");
+        assert_eq!(joka_json["style"], "polite");
         assert_eq!(joka_json["part"], "shimo");
     }
 
@@ -709,6 +858,9 @@ mod tests {
         let value = serde_json::to_value(&settings).unwrap();
         assert_eq!(value["backend"], "embedded");
         assert_eq!(value["voice"], "metan");
+        assert_eq!(value["readingStyle"], "polite");
+        assert_eq!(value["competitiveFlow"], "single");
+        assert_eq!(value["kaeshiPauseMs"], 1000);
         assert_eq!(value["playbackRate"], 1.0);
         assert_eq!(value["volume"], 1.0);
         assert_eq!(value["kamiToShimoPauseMs"], 1200);
@@ -719,6 +871,75 @@ mod tests {
         assert!(value.get("voicevoxUrl").is_none());
         assert!(value.get("voicevoxSpeakerId").is_none());
         assert!(value.get("windowsVoiceId").is_none());
+    }
+
+    #[test]
+    fn poem_joka_drawn_card_and_progress_serialize_updated_contract() {
+        let poem_seed = PoemSeed {
+            id: 1,
+            color: Color::Blue,
+            author: "天智天皇",
+            author_kana: "てんじてんのう",
+            kimariji_standard: "あきの",
+            kami: KamiVerseSeed {
+                kanji: ["秋の田の", "かりほの庵の", "苫をあらみ"],
+                fuda_kana: ["あきのたの", "かりほのいほの", "とまをあらみ"],
+                modern_kana: ["あきのたの", "かりほのいおの", "とまをあらみ"],
+                tts_reading: ["あきのたの", "かりほのいおの", "とまをあらみ"],
+            },
+            shimo: ShimoVerseSeed {
+                kanji: ["わが衣手は", "露にぬれつつ"],
+                fuda_kana: ["わがころもでは", "つゆにぬれつつ"],
+                modern_kana: ["わがころもでは", "つゆにぬれつつ"],
+                tts_reading: ["わがころもでは", "つゆにぬれつつ"],
+            },
+            modern_translation: "秋の田の仮小屋の屋根を葺く苫の目が粗いので、私の袖は夜露に濡れ続けている。",
+        };
+        let poem = Poem::from_seed(&poem_seed);
+        let poem_json = serde_json::to_value(&poem).unwrap();
+        assert_eq!(poem_json["modernTranslation"], poem_seed.modern_translation);
+
+        let joka_seed = JokaSeed {
+            title: "難波津の歌",
+            author: "王仁",
+            author_kana: "わに",
+            kami: poem_seed.kami,
+            shimo: poem_seed.shimo,
+            modern_translation: "難波の港に咲くこの花よ、冬ごもりを終えて今こそ春だと咲いている。",
+        };
+        let joka = Joka::from_seed(&joka_seed);
+        let joka_json = serde_json::to_value(&joka).unwrap();
+        assert_eq!(joka_json["modernTranslation"], joka_seed.modern_translation);
+
+        let drawn = DrawnCard {
+            sequence_number: 3,
+            poem,
+            role: CardRole::Karafuda,
+            karafuda_source: Some(KarafudaSource::AlreadyRead),
+            dynamic_kimariji: "あ".to_owned(),
+        };
+        let drawn_json = serde_json::to_value(&drawn).unwrap();
+        assert_eq!(drawn_json["role"], "karafuda");
+        assert_eq!(drawn_json["karafudaSource"], "alreadyRead");
+
+        let progress = SessionProgress {
+            drawn_total: 7,
+            total_target_cards: 20,
+            drawn_target_cards: 5,
+            remaining_target_cards: 15,
+            drawn_karafuda_cards: 2,
+            karafuda_pool_size: 40,
+        };
+        let progress_json = serde_json::to_value(&progress).unwrap();
+        assert_eq!(progress_json["drawnTotal"], 7);
+        assert_eq!(progress_json["totalTargetCards"], 20);
+        assert_eq!(progress_json["drawnTargetCards"], 5);
+        assert_eq!(progress_json["remainingTargetCards"], 15);
+        assert_eq!(progress_json["drawnKarafudaCards"], 2);
+        assert_eq!(progress_json["karafudaPoolSize"], 40);
+        assert!(progress_json.get("totalCards").is_none());
+        assert!(progress_json.get("totalKarafudaCards").is_none());
+        assert!(progress_json.get("remainingKarafudaCards").is_none());
     }
 
     #[test]

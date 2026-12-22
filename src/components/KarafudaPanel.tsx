@@ -1,5 +1,7 @@
 import {
   COLOR_VALUES,
+  KARAFUDA_PROBABILITY_MAX,
+  KARAFUDA_PROBABILITY_MIN,
   type Color,
   type ColorCount,
   type KarafudaPreset,
@@ -7,21 +9,18 @@ import {
 } from "../contracts/types";
 import {
   GOSHIKI_COLOR_META,
-  KARAFUDA_COUNT_MAX,
-  KARAFUDA_COUNT_MIN,
-  KARAFUDA_FIXED_COUNT_PRESETS,
   KARAFUDA_PRESET_OPTIONS,
   KARAFUDA_THRESHOLD_MAX,
   KARAFUDA_THRESHOLD_MIN,
   KARAFUDA_THRESHOLD_PRESETS,
-  clampKarafudaCount,
+  clampKarafudaProbability,
   clampKarafudaThreshold,
-  defaultRatioForKarafudaPreset,
+  defaultProbabilityForKarafudaPreset,
   describeKarafudaActivation,
   estimateDeckCounts,
   formatKarafudaColorsSummary,
+  formatKarafudaSourcesSummary,
   getUnselectedColors,
-  parseKarafudaCountInput,
   parseKarafudaThresholdInput,
   parseOptionalCapInput,
 } from "../utils/gameHelpers";
@@ -43,9 +42,8 @@ export function KarafudaPanel({
 }: KarafudaPanelProps) {
   const estimate = estimateDeckCounts(selectedColors, karafuda, colorCounts);
   const activation = describeKarafudaActivation(estimate.targetCount, karafuda);
-  const isDisabledByAllColors = estimate.isAllColorsSelected;
   const isDisabledByNoColors = selectedColors.length === 0;
-  const controlsDisabled = isDisabledByAllColors || isDisabledByNoColors;
+  const controlsDisabled = isDisabledByNoColors;
 
   const unselectedColors = getUnselectedColors(selectedColors);
   const countByColor = new Map<Color, number>();
@@ -58,11 +56,12 @@ export function KarafudaPanel({
 
   const isCustomColorMode = karafuda.allowedColors !== null;
   const selectedKarafudaColorSet = new Set<Color>(estimate.karafudaPoolColors);
-  const isEmptyCustomColors =
-    isCustomColorMode && estimate.karafudaPoolColors.length === 0;
-
-  const isFixedCountMode = karafuda.fixedCount !== null;
-  const fixedCountSliderMax = Math.max(1, estimate.karafudaPoolCount);
+  const needsSourceNoticeAllColors =
+    estimate.isAllColorsSelected && !karafuda.includeAlreadyRead;
+  const needsSourceNoticeCustomEmpty =
+    !estimate.isAllColorsSelected &&
+    karafuda.enabled &&
+    !estimate.hasAnyKarafudaSource;
 
   const isThresholdMode = karafuda.activateBelowRemaining !== null;
   const thresholdSliderMax = Math.max(
@@ -81,26 +80,19 @@ export function KarafudaPanel({
       });
       return;
     }
-    if (karafuda.fixedCount !== null) {
-      onChangeKarafuda({
-        ...karafuda,
-        enabled: true,
-      });
-      return;
-    }
     const nextPreset: KarafudaPreset =
       karafuda.preset === "none" ? "standard" : karafuda.preset;
-    const nextRatio =
+    const nextProb =
       karafuda.preset === "none"
-        ? defaultRatioForKarafudaPreset("standard")
-        : karafuda.ratioPercent === 0
-          ? defaultRatioForKarafudaPreset(nextPreset)
-          : karafuda.ratioPercent;
+        ? defaultProbabilityForKarafudaPreset("standard")
+        : karafuda.probabilityPercent === 0
+          ? defaultProbabilityForKarafudaPreset(nextPreset)
+          : clampKarafudaProbability(karafuda.probabilityPercent);
     onChangeKarafuda({
       ...karafuda,
       enabled: true,
       preset: nextPreset,
-      ratioPercent: nextRatio,
+      probabilityPercent: nextProb,
     });
   };
 
@@ -150,53 +142,14 @@ export function KarafudaPanel({
     });
   };
 
-  const handleCountModeChange = (mode: "ratio" | "fixed") => {
-    if (controlsDisabled) {
-      return;
-    }
-    if (mode === "ratio") {
-      const nextPreset: KarafudaPreset =
-        karafuda.preset === "none" ? "standard" : karafuda.preset;
-      const nextRatio =
-        karafuda.preset === "none" || karafuda.ratioPercent === 0
-          ? defaultRatioForKarafudaPreset(nextPreset)
-          : karafuda.ratioPercent;
-      onChangeKarafuda({
-        ...karafuda,
-        enabled: true,
-        preset: nextPreset,
-        ratioPercent: nextRatio,
-        fixedCount: null,
-      });
-      return;
-    }
-    const seedCount =
-      estimate.estimatedKarafudaCount > 0
-        ? estimate.estimatedKarafudaCount
-        : Math.min(5, estimate.karafudaPoolCount);
-    onChangeKarafuda({
-      ...karafuda,
-      enabled: true,
-      fixedCount: clampKarafudaCount(seedCount),
-    });
-  };
-
-  const handleFixedCountChange = (value: number) => {
+  const handleToggleIncludeAlreadyRead = (checked: boolean) => {
     if (controlsDisabled) {
       return;
     }
     onChangeKarafuda({
       ...karafuda,
-      enabled: true,
-      fixedCount: clampKarafudaCount(value),
+      includeAlreadyRead: checked,
     });
-  };
-
-  const handleFixedCountInput = (raw: string) => {
-    const parsed = parseKarafudaCountInput(raw);
-    if (parsed !== null) {
-      handleFixedCountChange(parsed);
-    }
   };
 
   const handleSelectPreset = (preset: KarafudaPreset) => {
@@ -208,35 +161,34 @@ export function KarafudaPanel({
         ...karafuda,
         enabled: false,
         preset: "none",
-        ratioPercent: 0,
-        fixedCount: null,
+        probabilityPercent: 0,
       });
       return;
     }
-    const nextRatio =
+    const nextProb =
       preset === "custom"
-        ? Math.max(5, karafuda.ratioPercent === 0 ? 25 : karafuda.ratioPercent)
-        : defaultRatioForKarafudaPreset(preset);
+        ? clampKarafudaProbability(
+            karafuda.probabilityPercent === 0 ? 25 : karafuda.probabilityPercent,
+          )
+        : defaultProbabilityForKarafudaPreset(preset);
     onChangeKarafuda({
       ...karafuda,
       enabled: true,
       preset,
-      ratioPercent: nextRatio,
-      fixedCount: null,
+      probabilityPercent: nextProb,
     });
   };
 
-  const handleRatioChange = (nextRatio: number) => {
+  const handleProbabilityChange = (nextValue: number) => {
     if (controlsDisabled) {
       return;
     }
-    const clamped = Math.max(0, Math.min(100, Math.round(nextRatio)));
+    const clamped = clampKarafudaProbability(nextValue);
     onChangeKarafuda({
       ...karafuda,
-      enabled: clamped > 0,
-      preset: clamped === 0 ? "none" : "custom",
-      ratioPercent: clamped,
-      fixedCount: null,
+      enabled: true,
+      preset: "custom",
+      probabilityPercent: clamped,
     });
   };
 
@@ -284,42 +236,46 @@ export function KarafudaPanel({
     });
   };
 
-  const effectiveFixedCountDisplay = karafuda.fixedCount ?? 0;
+  const sourcesSummary = formatKarafudaSourcesSummary(selectedColors, karafuda);
 
   return (
     <section className="setting-section" aria-labelledby="karafuda-heading">
       <div className="section-header">
         <h2 id="karafuda-heading" className="section-title">
-          空札（お手つき）
+          お手つき札（空札）
         </h2>
       </div>
 
-      {isDisabledByAllColors ? (
+      {needsSourceNoticeAllColors ? (
         <div className="inline-alert inline-alert--warning" role="status">
-          全5色選択中は未選択色がないため無効です（1〜4色で有効）。
+          未選択色がないため、「既に詠んだ本札も混ぜる」をONにするか1〜4色を選択してください。
         </div>
       ) : null}
 
-      {!isDisabledByAllColors &&
+      {!needsSourceNoticeAllColors &&
+      !needsSourceNoticeCustomEmpty &&
+      !isDisabledByNoColors &&
       karafuda.enabled &&
-      karafudaPoolEmptyFromSnapshot &&
-      !isEmptyCustomColors ? (
+      karafudaPoolEmptyFromSnapshot ? (
         <div className="inline-alert inline-alert--warning" role="status">
-          空札候補がないため本札のみで進行中です。
+          お手つき札候補がないため本札のみで進行中です。
         </div>
       ) : null}
 
+      {/* 1. お手つき札を混ぜる（ON / OFF） */}
       <label
         className={`toggle-row ${controlsDisabled ? "toggle-row--disabled" : ""}`}
       >
         <span className="toggle-text">
-          <span className="toggle-label-main">空札を混ぜる</span>
-          <span className="toggle-label-hint">お手つき誘発用の札を混入</span>
+          <span className="toggle-label-main">お手つき札を混ぜる</span>
+          <span className="toggle-label-hint">
+            毎札の確率抽選でお手つき誘発札を混入
+          </span>
         </span>
         <span className="wa-switch">
           <input
             type="checkbox"
-            checked={!isDisabledByAllColors && karafuda.enabled}
+            checked={!isDisabledByNoColors && karafuda.enabled}
             disabled={controlsDisabled}
             onChange={(event) => {
               handleToggleEnabled(event.currentTarget.checked);
@@ -329,11 +285,12 @@ export function KarafudaPanel({
         </span>
       </label>
 
-      {!isDisabledByAllColors && karafuda.enabled ? (
+      {!isDisabledByNoColors && karafuda.enabled ? (
         <>
+          {/* 2. どこから出すか（出題元） */}
           <div className="field-group">
             <div className="field-label-row">
-              <span>空札の色</span>
+              <span>どこから出すか（出題元）</span>
               <span className="field-value" data-testid="karafuda-color-summary">
                 {formatKarafudaColorsSummary(
                   selectedColors,
@@ -341,120 +298,157 @@ export function KarafudaPanel({
                 )}
               </span>
             </div>
-            <div
-              className="segmented-control"
-              role="radiogroup"
-              aria-label="空札の色の選び方"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!isCustomColorMode}
-                className={`segmented-btn ${
-                  !isCustomColorMode ? "segmented-btn--active" : ""
-                }`}
-                disabled={controlsDisabled}
-                onClick={() => {
-                  handleColorModeChange("auto");
-                }}
-              >
-                自動（未選択色）
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={isCustomColorMode}
-                className={`segmented-btn ${
-                  isCustomColorMode ? "segmented-btn--active" : ""
-                }`}
-                disabled={controlsDisabled}
-                onClick={() => {
-                  handleColorModeChange("custom");
-                }}
-              >
-                色を指定
-              </button>
-            </div>
 
-            {isCustomColorMode ? (
-              <div className="threshold-box" data-testid="karafuda-color-picker">
-                <div className="karafuda-color-toolbar">
-                  <span className="toggle-label-hint">
-                    未選択色から選択（候補 {String(estimate.karafudaPoolCount)}枚）
-                  </span>
-                  <div className="section-actions">
-                    <button
-                      type="button"
-                      className="subtle-action-btn"
-                      disabled={
-                        controlsDisabled ||
-                        estimate.karafudaPoolColors.length === unselectedColors.length
-                      }
-                      onClick={handleSelectAllUnselectedColors}
-                    >
-                      すべて
-                    </button>
-                    <button
-                      type="button"
-                      className="subtle-action-btn"
-                      disabled={
-                        controlsDisabled ||
-                        estimate.karafudaPoolColors.length === 0
-                      }
-                      onClick={handleClearKarafudaColors}
-                    >
-                      解除
-                    </button>
-                  </div>
-                </div>
-
+            {unselectedColors.length > 0 ? (
+              <>
                 <div
-                  className="karafuda-color-chip-grid"
-                  role="group"
-                  aria-label="空札として使う色"
+                  className="segmented-control"
+                  role="radiogroup"
+                  aria-label="未選択色の選び方"
                 >
-                  {unselectedColors.map((color) => {
-                    const meta = GOSHIKI_COLOR_META[color];
-                    const checked = selectedKarafudaColorSet.has(color);
-                    const total = countByColor.get(color) ?? 20;
-                    return (
-                      <label
-                        key={color}
-                        className={`karafuda-color-chip karafuda-color-chip--${color} ${
-                          checked ? "karafuda-color-chip--checked" : ""
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="sr-checkbox"
-                          checked={checked}
-                          disabled={controlsDisabled}
-                          onChange={() => {
-                            handleToggleKarafudaColor(color);
-                          }}
-                        />
-                        <span
-                          className={`goshiki-dot goshiki-dot--sm goshiki-dot--${color}`}
-                          aria-hidden="true"
-                        />
-                        <span>{meta.label}</span>
-                        <span className="karafuda-color-chip-count">
-                          {String(total)}
-                        </span>
-                      </label>
-                    );
-                  })}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!isCustomColorMode}
+                    className={`segmented-btn ${
+                      !isCustomColorMode ? "segmented-btn--active" : ""
+                    }`}
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      handleColorModeChange("auto");
+                    }}
+                  >
+                    自動（未選択色）
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isCustomColorMode}
+                    className={`segmented-btn ${
+                      isCustomColorMode ? "segmented-btn--active" : ""
+                    }`}
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      handleColorModeChange("custom");
+                    }}
+                  >
+                    色を指定
+                  </button>
                 </div>
 
-                {isEmptyCustomColors ? (
-                  <div className="inline-alert inline-alert--warning" role="status">
-                    空札の色を1色以上選択してください（未選択のまま開始すると本札のみで進行します）。
+                {isCustomColorMode ? (
+                  <div
+                    className="threshold-box"
+                    data-testid="karafuda-color-picker"
+                  >
+                    <div className="karafuda-color-toolbar">
+                      <span className="toggle-label-hint">
+                        未選択色から選択（候補{" "}
+                        {String(estimate.unselectedPoolCount)}枚）
+                      </span>
+                      <div className="section-actions">
+                        <button
+                          type="button"
+                          className="subtle-action-btn"
+                          disabled={
+                            controlsDisabled ||
+                            estimate.karafudaPoolColors.length ===
+                              unselectedColors.length
+                          }
+                          onClick={handleSelectAllUnselectedColors}
+                        >
+                          すべて
+                        </button>
+                        <button
+                          type="button"
+                          className="subtle-action-btn"
+                          disabled={
+                            controlsDisabled ||
+                            estimate.karafudaPoolColors.length === 0
+                          }
+                          onClick={handleClearKarafudaColors}
+                        >
+                          解除
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className="karafuda-color-chip-grid"
+                      role="group"
+                      aria-label="空札として使う色"
+                    >
+                      {unselectedColors.map((color) => {
+                        const meta = GOSHIKI_COLOR_META[color];
+                        const checked = selectedKarafudaColorSet.has(color);
+                        const total = countByColor.get(color) ?? 20;
+                        return (
+                          <label
+                            key={color}
+                            className={`karafuda-color-chip karafuda-color-chip--${color} ${
+                              checked ? "karafuda-color-chip--checked" : ""
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="sr-checkbox"
+                              checked={checked}
+                              disabled={controlsDisabled}
+                              onChange={() => {
+                                handleToggleKarafudaColor(color);
+                              }}
+                            />
+                            <span
+                              className={`goshiki-dot goshiki-dot--sm goshiki-dot--${color}`}
+                              aria-hidden="true"
+                            />
+                            <span>{meta.label}</span>
+                            <span className="karafuda-color-chip-count">
+                              {String(total)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
                 ) : null}
+              </>
+            ) : (
+              <div className="inline-alert inline-alert--muted">
+                全5色選択中のため未選択色はありません。
+              </div>
+            )}
+
+            <label className="toggle-row">
+              <span className="toggle-text">
+                <span className="toggle-label-main">
+                  既に詠んだ本札も混ぜる
+                </span>
+                <span className="toggle-label-hint">
+                  読了済みの本札からも再出題（全5色でも有効）
+                </span>
+              </span>
+              <span className="wa-switch">
+                <input
+                  type="checkbox"
+                  checked={karafuda.includeAlreadyRead}
+                  disabled={controlsDisabled}
+                  onChange={(event) => {
+                    handleToggleIncludeAlreadyRead(event.currentTarget.checked);
+                  }}
+                />
+                <span className="wa-switch-track" aria-hidden="true" />
+              </span>
+            </label>
+
+            {needsSourceNoticeCustomEmpty ? (
+              <div className="inline-alert inline-alert--warning" role="status">
+                空札の色を1色以上選択するか、「既に詠んだ本札も混ぜる」をONにしてください。
               </div>
             ) : null}
           </div>
 
+          {/* 3. 発動タイミング */}
           <div className="field-group">
             <span className="field-label-row">
               <span>発動タイミング</span>
@@ -476,7 +470,7 @@ export function KarafudaPanel({
                   handleActivationModeChange("fromStart");
                 }}
               >
-                最初から混入
+                最初から
               </button>
               <button
                 type="button"
@@ -566,186 +560,87 @@ export function KarafudaPanel({
             </div>
           ) : null}
 
+          {/* 4. 出現確率（%）＋ 任意の上限枚数 */}
           <div className="field-group">
-            <div className="field-label-row">
-              <span>空札の枚数</span>
-              <span className="field-value">
-                {String(estimate.estimatedKarafudaCount)}枚 / 候補
-                {String(estimate.karafudaPoolCount)}枚
+            <span className="field-label-row">
+              <span>出現確率（%）</span>
+              <span
+                className="field-value"
+                data-testid="karafuda-probability-value"
+              >
+                {String(estimate.effectiveProbabilityPercent)}%
               </span>
-            </div>
-            <div
-              className="segmented-control"
-              role="radiogroup"
-              aria-label="空札枚数の決め方"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!isFixedCountMode}
-                className={`segmented-btn ${
-                  !isFixedCountMode ? "segmented-btn--active" : ""
-                }`}
-                disabled={controlsDisabled}
-                onClick={() => {
-                  handleCountModeChange("ratio");
-                }}
-              >
-                割合（%）
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={isFixedCountMode}
-                className={`segmented-btn ${
-                  isFixedCountMode ? "segmented-btn--active" : ""
-                }`}
-                disabled={controlsDisabled}
-                onClick={() => {
-                  handleCountModeChange("fixed");
-                }}
-              >
-                枚数指定
-              </button>
+            </span>
+            <div className="preset-grid" role="group" aria-label="出現確率プリセット">
+              {KARAFUDA_PRESET_OPTIONS.map((option) => (
+                <button
+                  key={option.preset}
+                  type="button"
+                  className={`preset-btn ${
+                    karafuda.preset === option.preset ? "preset-btn--active" : ""
+                  }`}
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    handleSelectPreset(option.preset);
+                  }}
+                >
+                  <span>{option.label}</span>
+                  <span className="preset-btn-sub">{option.description}</span>
+                </button>
+              ))}
             </div>
           </div>
 
-          {isFixedCountMode && karafuda.fixedCount !== null ? (
-            <div className="threshold-box" data-testid="karafuda-fixed-count-box">
-              <div className="field-label-row">
-                <label htmlFor="karafuda-fixed-count-slider">
-                  混ぜる空札の枚数
-                </label>
-                <span className="field-value" data-testid="karafuda-fixed-count-value">
-                  {String(effectiveFixedCountDisplay)}枚
-                  {effectiveFixedCountDisplay > estimate.karafudaPoolCount
-                    ? `（実効 ${String(estimate.karafudaPoolCount)}枚）`
-                    : ""}
-                </span>
-              </div>
+          <div className="field-group">
+            <label
+              htmlFor="karafuda-probability-slider"
+              className="field-label-row"
+            >
+              <span>確率スライダー（0〜{String(KARAFUDA_PROBABILITY_MAX)}%）</span>
+              <span className="field-value">
+                {String(karafuda.probabilityPercent)}%
+              </span>
+            </label>
+            <input
+              id="karafuda-probability-slider"
+              type="range"
+              className="range-slider"
+              min={KARAFUDA_PROBABILITY_MIN}
+              max={KARAFUDA_PROBABILITY_MAX}
+              step={5}
+              value={karafuda.probabilityPercent}
+              disabled={controlsDisabled}
+              onChange={(event) => {
+                handleProbabilityChange(Number(event.currentTarget.value));
+              }}
+            />
+          </div>
 
-              <div
-                className="threshold-preset-row"
-                role="group"
-                aria-label="空札枚数プリセット"
-              >
-                {KARAFUDA_FIXED_COUNT_PRESETS.map((countPreset) => (
-                  <button
-                    key={countPreset}
-                    type="button"
-                    className={`speed-preset-chip ${
-                      effectiveFixedCountDisplay === countPreset
-                        ? "speed-preset-chip--active"
-                        : ""
-                    }`}
-                    disabled={controlsDisabled}
-                    onClick={() => {
-                      handleFixedCountChange(countPreset);
-                    }}
-                  >
-                    {String(countPreset)}枚
-                  </button>
-                ))}
-                <input
-                  id="karafuda-fixed-count-number"
-                  type="number"
-                  className="text-input threshold-num-input"
-                  aria-label="空札の枚数（数値入力）"
-                  min={KARAFUDA_COUNT_MIN}
-                  max={KARAFUDA_COUNT_MAX}
-                  value={String(effectiveFixedCountDisplay)}
-                  disabled={controlsDisabled}
-                  onChange={(event) => {
-                    handleFixedCountInput(event.currentTarget.value);
-                  }}
-                />
-              </div>
+          <div className="field-group">
+            <label htmlFor="karafuda-max-count" className="field-label-row">
+              <span>上限枚数（空欄＝無制限）</span>
+              <span className="field-value">
+                {karafuda.maxCount === null
+                  ? "無制限"
+                  : `最大 ${String(karafuda.maxCount)}枚`}
+              </span>
+            </label>
+            <input
+              id="karafuda-max-count"
+              type="number"
+              className="text-input"
+              min={0}
+              max={100}
+              placeholder="上限なし"
+              value={karafuda.maxCount === null ? "" : String(karafuda.maxCount)}
+              disabled={controlsDisabled}
+              onChange={(event) => {
+                handleMaxCountChange(event.currentTarget.value);
+              }}
+            />
+          </div>
 
-              <input
-                id="karafuda-fixed-count-slider"
-                type="range"
-                className="range-slider"
-                min={KARAFUDA_COUNT_MIN}
-                max={fixedCountSliderMax}
-                step={1}
-                disabled={controlsDisabled || estimate.karafudaPoolCount === 0}
-                value={Math.min(fixedCountSliderMax, effectiveFixedCountDisplay)}
-                onChange={(event) => {
-                  handleFixedCountChange(Number(event.currentTarget.value));
-                }}
-              />
-            </div>
-          ) : (
-            <>
-              <div className="field-group">
-                <span className="field-label-row">
-                  <span>混入割合</span>
-                  <span className="field-value">{String(karafuda.ratioPercent)}%</span>
-                </span>
-                <div className="preset-grid" role="group" aria-label="空札プリセット">
-                  {KARAFUDA_PRESET_OPTIONS.map((option) => (
-                    <button
-                      key={option.preset}
-                      type="button"
-                      className={`preset-btn ${
-                        karafuda.preset === option.preset ? "preset-btn--active" : ""
-                      }`}
-                      disabled={controlsDisabled}
-                      onClick={() => {
-                        handleSelectPreset(option.preset);
-                      }}
-                    >
-                      <span>{option.label}</span>
-                      <span className="preset-btn-sub">{option.description}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="karafuda-ratio-slider" className="field-label-row">
-                  <span>割合スライダー</span>
-                  <span className="field-value">{String(karafuda.ratioPercent)}%</span>
-                </label>
-                <input
-                  id="karafuda-ratio-slider"
-                  type="range"
-                  className="range-slider"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={karafuda.ratioPercent}
-                  disabled={controlsDisabled}
-                  onChange={(event) => {
-                    handleRatioChange(Number(event.currentTarget.value));
-                  }}
-                />
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="karafuda-max-count" className="field-label-row">
-                  <span>上限枚数（空欄＝無制限）</span>
-                  <span className="field-value">
-                    最大 {String(estimate.karafudaPoolCount)}枚
-                  </span>
-                </label>
-                <input
-                  id="karafuda-max-count"
-                  type="number"
-                  className="text-input"
-                  min={0}
-                  max={100}
-                  placeholder="上限なし"
-                  value={karafuda.maxCount === null ? "" : String(karafuda.maxCount)}
-                  disabled={controlsDisabled}
-                  onChange={(event) => {
-                    handleMaxCountChange(event.currentTarget.value);
-                  }}
-                />
-              </div>
-            </>
-          )}
-
+          {/* 5. 空札マークを即表示（ON / OFF） */}
           <label className="toggle-row">
             <span className="toggle-text">
               <span className="toggle-label-main">空札マークを即表示</span>
@@ -765,10 +660,30 @@ export function KarafudaPanel({
         </>
       ) : null}
 
-      <div className="deck-summary-note" aria-live="polite">
-        本札 <strong>{String(estimate.targetCount)}枚</strong> ＋ 空札{" "}
-        <strong>{String(estimate.estimatedKarafudaCount)}枚</strong> ＝ 計{" "}
-        <strong>{String(estimate.totalEstimatedCount)}枚</strong>
+      <div
+        className="deck-summary-note"
+        aria-live="polite"
+        data-testid="deck-summary-note"
+      >
+        {estimate.isKarafudaActive ? (
+          <>
+            本札 <strong>{String(estimate.targetCount)}枚</strong> ＋ お手つき{" "}
+            <strong>確率{String(estimate.effectiveProbabilityPercent)}%</strong>
+            （{sourcesSummary}
+            {karafuda.maxCount !== null
+              ? `・上限${String(karafuda.maxCount)}枚`
+              : ""}
+            {karafuda.activateBelowRemaining !== null
+              ? `・残${String(karafuda.activateBelowRemaining)}未満〜`
+              : ""}
+            ・本札完読で終了）
+          </>
+        ) : (
+          <>
+            本札 <strong>{String(estimate.targetCount)}枚</strong>
+            （お手つきなし・本札完読で終了）
+          </>
+        )}
       </div>
     </section>
   );

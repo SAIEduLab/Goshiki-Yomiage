@@ -181,23 +181,29 @@ pub fn run() -> Result<(), tauri::Error> {
 mod tests {
     use super::*;
     use crate::domain::types::{
-        AudioPart, CardRole, Color, EmbeddedVoiceId, KarafudaPreset, KarafudaSettings,
-        SessionPhase, SpeechBackendKind, SpeechSettings,
+        AudioPart, CardRole, Color, CompetitiveFlow, EmbeddedVoiceId, KarafudaPreset,
+        KarafudaSettings, KarafudaSource, ReadingStyle, SessionPhase, SpeechBackendKind,
+        SpeechSettings,
     };
 
     #[test]
-    fn get_catalog_returns_100_poems_five_colors_joka_and_404_audio_meta() {
+    fn get_catalog_returns_100_poems_five_colors_joka_and_808_audio_meta() {
         let catalog = get_catalog();
         assert_eq!(catalog.poems.len(), 100);
+        for poem in &catalog.poems {
+            assert_ne!(poem.modern_translation, "");
+        }
         assert_eq!(catalog.color_counts.len(), 5);
         for cc in &catalog.color_counts {
             assert_eq!(cc.count, 20);
         }
         assert_ne!(catalog.joka.title, "");
+        assert_ne!(catalog.joka.modern_translation, "");
         assert_eq!(
             catalog.audio_meta.total_clip_count,
             audio_assets::EXPECTED_TOTAL_CLIP_COUNT
         );
+        assert_eq!(catalog.audio_meta.total_clip_count, 808);
         assert_eq!(catalog.audio_meta.default_voice, EmbeddedVoiceId::Metan);
         assert_eq!(catalog.audio_meta.mime_type, "audio/ogg");
         assert_eq!(catalog.audio_meta.voices.len(), 2);
@@ -213,66 +219,104 @@ mod tests {
                 .combined_credit_text
                 .contains("VOICEVOX:ずんだもん")
         );
+        assert!(
+            catalog
+                .audio_meta
+                .combined_credit_text
+                .contains("VOICEVOX:波音リツ")
+        );
         for voice in EmbeddedVoiceId::ALL {
             let profile = catalog.audio_meta.voices.iter().find(|p| p.id == voice);
             assert!(profile.is_some(), "missing voice profile for {voice:?}");
             if let Some(p) = profile {
                 assert_eq!(p.clip_count, audio_assets::EXPECTED_CLIP_COUNT_PER_VOICE);
+                assert_eq!(p.clip_count, 404);
                 assert!(p.credit_text.starts_with("VOICEVOX:"));
             }
         }
     }
 
     #[test]
-    fn get_audio_clip_serves_all_404_embedded_ogg_clips_via_ipc_response() {
+    fn get_audio_clip_serves_all_808_embedded_ogg_clips_via_ipc_response() {
         use tauri::ipc::IpcResponse;
 
+        let mut total_served: u32 = 0;
+
         for part in [AudioPart::Kami, AudioPart::Shimo] {
-            let mut voice_blobs = Vec::with_capacity(EmbeddedVoiceId::ALL.len());
+            let mut per_voice_styles = Vec::with_capacity(EmbeddedVoiceId::ALL.len());
             for voice in EmbeddedVoiceId::ALL {
-                let resp = get_audio_clip(AudioClipTarget::Joka { voice, part }).unwrap();
-                let body = resp.body().unwrap();
-                let tauri::ipc::InvokeResponseBody::Raw(bytes) = body else {
-                    panic!("expected raw binary IPC response for joka {voice:?}");
-                };
-                assert!(bytes.len() > 1000);
-                assert_eq!(&bytes[..4], b"OggS");
-                voice_blobs.push(bytes);
+                let mut style_blobs = Vec::with_capacity(ReadingStyle::ALL.len());
+                for style in ReadingStyle::ALL {
+                    let resp =
+                        get_audio_clip(AudioClipTarget::Joka { voice, style, part }).unwrap();
+                    let body = resp.body().unwrap();
+                    let tauri::ipc::InvokeResponseBody::Raw(bytes) = body else {
+                        panic!("expected raw binary IPC response for joka {voice:?} {style:?}");
+                    };
+                    assert!(bytes.len() > 1000);
+                    assert_eq!(&bytes[..4], b"OggS");
+                    total_served += 1;
+                    style_blobs.push(bytes);
+                }
+                assert_ne!(
+                    style_blobs[0], style_blobs[1],
+                    "polite and competitive joka {voice:?} {part:?} clips must be distinct"
+                );
+                per_voice_styles.push(style_blobs);
             }
-            assert_ne!(
-                voice_blobs[0], voice_blobs[1],
-                "metan and zundamon joka {part:?} clips must be distinct"
-            );
+            for style_idx in 0..ReadingStyle::ALL.len() {
+                assert_ne!(
+                    per_voice_styles[0][style_idx], per_voice_styles[1][style_idx],
+                    "metan and zundamon joka style#{style_idx} {part:?} clips must be distinct"
+                );
+            }
         }
 
         for poem_id in 1_u8..=100 {
             for part in [AudioPart::Kami, AudioPart::Shimo] {
-                let mut voice_blobs = Vec::with_capacity(EmbeddedVoiceId::ALL.len());
+                let mut per_voice_styles = Vec::with_capacity(EmbeddedVoiceId::ALL.len());
                 for voice in EmbeddedVoiceId::ALL {
-                    let resp = get_audio_clip(AudioClipTarget::Poem {
-                        voice,
-                        poem_id,
-                        part,
-                    })
-                    .unwrap();
-                    let body = resp.body().unwrap();
-                    let tauri::ipc::InvokeResponseBody::Raw(bytes) = body else {
-                        panic!("expected raw binary IPC response for poem {poem_id} {voice:?}");
-                    };
-                    assert!(bytes.len() > 1000);
-                    assert_eq!(&bytes[..4], b"OggS");
-                    voice_blobs.push(bytes);
+                    let mut style_blobs = Vec::with_capacity(ReadingStyle::ALL.len());
+                    for style in ReadingStyle::ALL {
+                        let resp = get_audio_clip(AudioClipTarget::Poem {
+                            voice,
+                            style,
+                            poem_id,
+                            part,
+                        })
+                        .unwrap();
+                        let body = resp.body().unwrap();
+                        let tauri::ipc::InvokeResponseBody::Raw(bytes) = body else {
+                            panic!(
+                                "expected raw binary IPC response for poem {poem_id} {voice:?} {style:?}"
+                            );
+                        };
+                        assert!(bytes.len() > 1000);
+                        assert_eq!(&bytes[..4], b"OggS");
+                        total_served += 1;
+                        style_blobs.push(bytes);
+                    }
+                    assert_ne!(
+                        style_blobs[0], style_blobs[1],
+                        "polite and competitive poem {poem_id} {voice:?} {part:?} clips must be distinct"
+                    );
+                    per_voice_styles.push(style_blobs);
                 }
-                assert_ne!(
-                    voice_blobs[0], voice_blobs[1],
-                    "metan and zundamon poem {poem_id} {part:?} clips must be distinct"
-                );
+                for style_idx in 0..ReadingStyle::ALL.len() {
+                    assert_ne!(
+                        per_voice_styles[0][style_idx], per_voice_styles[1][style_idx],
+                        "metan and zundamon poem {poem_id} style#{style_idx} {part:?} clips must be distinct"
+                    );
+                }
             }
         }
+
+        assert_eq!(total_served, audio_assets::EXPECTED_TOTAL_CLIP_COUNT);
+        assert_eq!(total_served, 808);
     }
 
     #[test]
-    fn app_state_runs_full_25_card_session_with_karafuda_stage_sync_and_voice_switch() {
+    fn app_state_runs_full_session_with_karafuda_stage_sync_and_voice_style_switch() {
         let state = AppState::default();
         assert_eq!(state.snapshot().unwrap().phase, SessionPhase::Idle);
 
@@ -282,9 +326,9 @@ mod tests {
             karafuda: KarafudaSettings {
                 enabled: true,
                 preset: KarafudaPreset::Standard,
-                ratio_percent: 25,
-                max_count: None,
-                fixed_count: None,
+                probability_percent: 25,
+                max_count: Some(5),
+                include_already_read: false,
                 reveal_role_immediately: true,
                 activate_below_remaining: Some(5),
                 allowed_colors: None,
@@ -292,6 +336,9 @@ mod tests {
             speech: SpeechSettings {
                 backend: SpeechBackendKind::Embedded,
                 voice: EmbeddedVoiceId::Metan,
+                reading_style: ReadingStyle::Polite,
+                competitive_flow: CompetitiveFlow::Single,
+                kaeshi_pause_ms: 1000,
                 playback_rate: 1.15,
                 ..SpeechSettings::default()
             },
@@ -300,26 +347,80 @@ mod tests {
         let start = state.start_session_inner(settings.clone()).unwrap();
         assert_eq!(start.phase, SessionPhase::Joka);
         assert_eq!(start.settings.speech.voice, EmbeddedVoiceId::Metan);
-        assert_eq!(start.progress.total_cards, 25);
+        assert_eq!(start.settings.speech.reading_style, ReadingStyle::Polite);
         assert_eq!(start.progress.total_target_cards, 20);
-        assert_eq!(start.progress.total_karafuda_cards, 5);
+        assert_eq!(start.progress.drawn_total, 0);
+        assert_eq!(start.progress.remaining_target_cards, 20);
+        assert_eq!(start.progress.drawn_karafuda_cards, 0);
+        assert_eq!(start.progress.karafuda_pool_size, 80);
 
         settings.speech.voice = EmbeddedVoiceId::Zundamon;
+        settings.speech.reading_style = ReadingStyle::Competitive;
+        settings.speech.competitive_flow = CompetitiveFlow::Kaeshi;
+        settings.speech.kaeshi_pause_ms = 1200;
         let switched = state.update_settings_inner(settings).unwrap();
         assert_eq!(switched.settings.speech.voice, EmbeddedVoiceId::Zundamon);
+        assert_eq!(
+            switched.settings.speech.reading_style,
+            ReadingStyle::Competitive
+        );
+        assert_eq!(
+            switched.settings.speech.competitive_flow,
+            CompetitiveFlow::Kaeshi
+        );
+        assert_eq!(switched.settings.speech.kaeshi_pause_ms, 1200);
 
+        let (finished, seen_target, seen_karafuda, last_role) = run_session_to_finish(&state);
+        assert_eq!(seen_target, 20);
+        assert!(seen_karafuda <= 5);
+        assert_eq!(last_role, Some(CardRole::Target));
+        assert!(finished.current_card.is_none());
+        assert_eq!(
+            finished.history.len(),
+            usize::try_from(seen_target + seen_karafuda).unwrap()
+        );
+        assert_eq!(finished.progress.remaining_target_cards, 0);
+        assert_eq!(finished.progress.drawn_target_cards, 20);
+        assert_eq!(finished.progress.drawn_karafuda_cards, seen_karafuda);
+
+        let reset = state.reset_session_inner().unwrap();
+        assert_eq!(reset.phase, SessionPhase::Idle);
+        assert_eq!(reset.history, Vec::new());
+        assert_eq!(reset.settings.speech.voice, EmbeddedVoiceId::Zundamon);
+        assert_eq!(
+            reset.settings.speech.reading_style,
+            ReadingStyle::Competitive
+        );
+    }
+
+    fn run_session_to_finish(state: &AppState) -> (SessionSnapshot, u32, u32, Option<CardRole>) {
         let mut seen_target = 0_u32;
         let mut seen_karafuda = 0_u32;
+        let mut expected_seq = 0_u32;
+        let mut last_role = None;
 
-        for expected_seq in 1_u32..=25 {
+        loop {
             let snap = state.next_card_inner().unwrap();
+            if snap.phase == SessionPhase::Finished {
+                return (snap, seen_target, seen_karafuda, last_role);
+            }
             assert_eq!(snap.phase, SessionPhase::Playing);
+            expected_seq += 1;
             let card = snap.current_card.as_ref().unwrap();
             assert_eq!(card.sequence_number, expected_seq);
             match card.role {
-                CardRole::Target => seen_target += 1,
-                CardRole::Karafuda => seen_karafuda += 1,
+                CardRole::Target => {
+                    seen_target += 1;
+                    assert_eq!(card.karafuda_source, None);
+                }
+                CardRole::Karafuda => {
+                    seen_karafuda += 1;
+                    assert_eq!(card.karafuda_source, Some(KarafudaSource::UnselectedColor));
+                    assert!((1..5).contains(&snap.progress.remaining_target_cards));
+                }
             }
+            last_role = Some(card.role);
+
             let synced = state
                 .set_playback_stage_inner(PlaybackStage::ReadingKami)
                 .unwrap();
@@ -329,37 +430,28 @@ mod tests {
                 .unwrap();
             assert_eq!(completed.playback_stage, PlaybackStage::Completed);
         }
-
-        assert_eq!(seen_target, 20);
-        assert_eq!(seen_karafuda, 5);
-
-        let finished = state.next_card_inner().unwrap();
-        assert_eq!(finished.phase, SessionPhase::Finished);
-        assert!(finished.current_card.is_none());
-        assert_eq!(finished.history.len(), 25);
-
-        let reset = state.reset_session_inner().unwrap();
-        assert_eq!(reset.phase, SessionPhase::Idle);
-        assert_eq!(reset.history, Vec::new());
-        assert_eq!(reset.settings.speech.voice, EmbeddedVoiceId::Zundamon);
     }
 
     #[test]
-    fn get_audio_clip_rejects_out_of_range_poem_id_for_all_voices() {
+    fn get_audio_clip_rejects_out_of_range_poem_id_for_all_voices_and_styles() {
         for voice in EmbeddedVoiceId::ALL {
-            let zero = get_audio_clip(AudioClipTarget::Poem {
-                voice,
-                poem_id: 0,
-                part: AudioPart::Kami,
-            });
-            assert!(matches!(zero, Err(AppError::PoemNotFound { id: 0 })));
+            for style in ReadingStyle::ALL {
+                let zero = get_audio_clip(AudioClipTarget::Poem {
+                    voice,
+                    style,
+                    poem_id: 0,
+                    part: AudioPart::Kami,
+                });
+                assert!(matches!(zero, Err(AppError::PoemNotFound { id: 0 })));
 
-            let over = get_audio_clip(AudioClipTarget::Poem {
-                voice,
-                poem_id: 101,
-                part: AudioPart::Shimo,
-            });
-            assert!(matches!(over, Err(AppError::PoemNotFound { id: 101 })));
+                let over = get_audio_clip(AudioClipTarget::Poem {
+                    voice,
+                    style,
+                    poem_id: 101,
+                    part: AudioPart::Shimo,
+                });
+                assert!(matches!(over, Err(AppError::PoemNotFound { id: 101 })));
+            }
         }
     }
 }

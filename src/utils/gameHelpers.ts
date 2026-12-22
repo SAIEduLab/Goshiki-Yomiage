@@ -1,17 +1,24 @@
 import {
   COLOR_LABELS_JA,
   COLOR_VALUES,
+  COMPETITIVE_FLOW_LABELS_JA,
   EMBEDDED_VOICE_LABELS_JA,
+  KARAFUDA_PROBABILITY_MAX,
+  KARAFUDA_PROBABILITY_MIN,
+  READING_STYLE_LABELS_JA,
   type Color,
   type ColorCount,
+  type CompetitiveFlow,
   type DrawnCard,
   type EmbeddedVoiceId,
   type KarafudaPreset,
   type KarafudaSettings,
   type PlaybackStage,
+  type ReadingStyle,
   type SessionPhase,
   type SessionProgress,
   type SpeechBackendKind,
+  type SpeechSettings,
 } from "../contracts/types";
 
 export interface GoshikiColorMeta {
@@ -70,9 +77,6 @@ export const PLAYBACK_RATE_PRESETS: readonly PlaybackRatePreset[] = [
 export const KARAFUDA_THRESHOLD_MIN = 2;
 export const KARAFUDA_THRESHOLD_MAX = 100;
 export const KARAFUDA_THRESHOLD_PRESETS: readonly number[] = [3, 5, 8, 10, 15];
-export const KARAFUDA_COUNT_MIN = 0;
-export const KARAFUDA_COUNT_MAX = 100;
-export const KARAFUDA_FIXED_COUNT_PRESETS: readonly number[] = [1, 3, 5, 10, 20];
 
 export function getUnselectedColors(selectedColors: readonly Color[]): Color[] {
   const selectedSet = new Set<Color>(selectedColors);
@@ -97,7 +101,7 @@ export function normalizeKarafudaAllowedColors(
 }
 
 /**
- * 本札色と空札設定から、実際に空札候補プールとして使う色一覧を返す。
+ * 本札色と空札設定から、実際に未選択色側の空札候補プールとして使う色一覧を返す。
  */
 export function resolveKarafudaPoolColors(
   selectedColors: readonly Color[],
@@ -113,40 +117,57 @@ export function resolveKarafudaPoolColors(
   );
 }
 
-export function clampKarafudaCount(value: number): number {
+export function clampKarafudaProbability(value: number): number {
   if (!Number.isFinite(value)) {
-    return 5;
+    return 25;
   }
   return Math.max(
-    KARAFUDA_COUNT_MIN,
-    Math.min(KARAFUDA_COUNT_MAX, Math.round(value)),
+    KARAFUDA_PROBABILITY_MIN,
+    Math.min(KARAFUDA_PROBABILITY_MAX, Math.round(value)),
   );
-}
-
-export function parseKarafudaCountInput(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return null;
-  }
-  const parsed = Number.parseInt(trimmed, 10);
-  if (!Number.isSafeInteger(parsed)) {
-    return null;
-  }
-  return clampKarafudaCount(parsed);
 }
 
 export function formatKarafudaColorsSummary(
   selectedColors: readonly Color[],
   allowedColors: readonly Color[] | null,
 ): string {
+  const unselected = getUnselectedColors(selectedColors);
+  if (unselected.length === 0) {
+    return "未選択色なし";
+  }
   if (allowedColors === null) {
     return "未選択色すべて";
   }
   const poolColors = resolveKarafudaPoolColors(selectedColors, allowedColors);
   if (poolColors.length === 0) {
-    return "未選択";
+    return "指定なし";
   }
   return poolColors.map((color) => COLOR_LABELS_JA[color]).join("・");
+}
+
+export function formatKarafudaSourcesSummary(
+  selectedColors: readonly Color[],
+  karafuda: KarafudaSettings,
+): string {
+  const parts: string[] = [];
+  const poolColors = resolveKarafudaPoolColors(
+    selectedColors,
+    karafuda.allowedColors,
+  );
+  if (poolColors.length > 0) {
+    parts.push(
+      karafuda.allowedColors === null
+        ? "未選択色"
+        : poolColors.map((c) => COLOR_LABELS_JA[c]).join("・"),
+    );
+  }
+  if (karafuda.includeAlreadyRead) {
+    parts.push("既読本札");
+  }
+  if (parts.length === 0) {
+    return "候補なし";
+  }
+  return parts.join("＋");
 }
 
 export interface KarafudaActivationInfo {
@@ -215,6 +236,7 @@ export interface LiveKarafudaGateStatus {
 
 /**
  * 試合進行中の「空札待機中（残りN枚未満で解禁）」／「終盤・空札解禁中」を判定する。
+ * 現行試合の `snapshot.settings.karafuda` を渡して判定すること。
  */
 export function getLiveKarafudaGateStatus(
   karafuda: KarafudaSettings,
@@ -224,9 +246,21 @@ export function getLiveKarafudaGateStatus(
   if (
     !karafuda.enabled ||
     karafuda.activateBelowRemaining === null ||
-    progress === null ||
-    progress.totalKarafudaCards === 0
+    progress === null
   ) {
+    return { state: "none", label: "" };
+  }
+
+  const effectiveProb = getEffectiveKarafudaProbability(karafuda);
+  if (effectiveProb === 0 || karafuda.maxCount === 0) {
+    return { state: "none", label: "" };
+  }
+
+  const hasPotentialPool =
+    progress.karafudaPoolSize > 0 ||
+    karafuda.includeAlreadyRead ||
+    progress.drawnKarafudaCards > 0;
+  if (!hasPotentialPool) {
     return { state: "none", label: "" };
   }
 
@@ -239,12 +273,12 @@ export function getLiveKarafudaGateStatus(
   if (isUnlocked) {
     return {
       state: "unlocked",
-      label: "終盤・空札解禁中",
+      label: "終盤・お手つき解禁中",
     };
   }
   return {
     state: "waiting",
-    label: `空札待機中（残り${String(threshold)}枚未満で解禁）`,
+    label: `お手つき待機中（残り${String(threshold)}枚未満で解禁）`,
   };
 }
 
@@ -273,18 +307,20 @@ export function parseKarafudaThresholdInput(raw: string): number | null {
 export interface KarafudaPresetOption {
   readonly preset: KarafudaPreset;
   readonly label: string;
-  readonly defaultRatio: number;
+  readonly defaultProbability: number;
   readonly description: string;
 }
 
 export const KARAFUDA_PRESET_OPTIONS: readonly KarafudaPresetOption[] = [
-  { preset: "light", label: "控えめ", defaultRatio: 15, description: "本札の15%" },
-  { preset: "standard", label: "標準", defaultRatio: 25, description: "本札の25%" },
-  { preset: "heavy", label: "多め", defaultRatio: 50, description: "本札の50%" },
-  { preset: "custom", label: "カスタム", defaultRatio: 25, description: "割合を自由指定" },
+  { preset: "light", label: "控えめ", defaultProbability: 15, description: "毎札 15%" },
+  { preset: "standard", label: "標準", defaultProbability: 25, description: "毎札 25%" },
+  { preset: "heavy", label: "多め", defaultProbability: 50, description: "毎札 50%" },
+  { preset: "custom", label: "カスタム", defaultProbability: 25, description: "確率を自由指定" },
 ];
 
-export function defaultRatioForKarafudaPreset(preset: KarafudaPreset): number {
+export function defaultProbabilityForKarafudaPreset(
+  preset: KarafudaPreset,
+): number {
   switch (preset) {
     case "none":
       return 0;
@@ -298,18 +334,30 @@ export function defaultRatioForKarafudaPreset(preset: KarafudaPreset): number {
   }
 }
 
+export function getEffectiveKarafudaProbability(
+  karafuda: KarafudaSettings,
+): number {
+  if (!karafuda.enabled || karafuda.preset === "none") {
+    return 0;
+  }
+  if (karafuda.preset === "custom") {
+    return clampKarafudaProbability(karafuda.probabilityPercent);
+  }
+  return defaultProbabilityForKarafudaPreset(karafuda.preset);
+}
+
 export interface DeckEstimate {
   readonly targetCount: number;
   readonly karafudaPoolColors: readonly Color[];
-  readonly karafudaPoolCount: number;
-  readonly estimatedKarafudaCount: number;
-  readonly totalEstimatedCount: number;
+  readonly unselectedPoolCount: number;
+  readonly hasAnyKarafudaSource: boolean;
+  readonly effectiveProbabilityPercent: number;
   readonly isAllColorsSelected: boolean;
+  readonly isKarafudaActive: boolean;
 }
 
 /**
- * 選択色・空札設定から、バックエンド（`src-tauri/src/domain/deck.rs`）と同一の
- * 完全整数演算で想定山札枚数を算出する。
+ * 選択色・お手つき札設定から、本札枚数・候補プール・実効確率を算出する。
  */
 export function estimateDeckCounts(
   selectedColors: readonly Color[],
@@ -331,42 +379,36 @@ export function estimateDeckCounts(
   );
   const karafudaPoolColorSet = new Set<Color>(karafudaPoolColors);
   let targetCount = 0;
-  let karafudaPoolCount = 0;
+  let unselectedPoolCount = 0;
 
   for (const color of COLOR_VALUES) {
     const count = countByColor.get(color) ?? 20;
     if (selectedSet.has(color)) {
       targetCount += count;
     } else if (karafudaPoolColorSet.has(color)) {
-      karafudaPoolCount += count;
+      unselectedPoolCount += count;
     }
   }
 
   const isAllColorsSelected = selectedSet.size === COLOR_VALUES.length;
-
-  let estimatedKarafudaCount = 0;
-  if (karafuda.enabled && karafudaPoolCount > 0 && targetCount > 0) {
-    if (karafuda.fixedCount !== null) {
-      estimatedKarafudaCount = Math.min(karafuda.fixedCount, karafudaPoolCount);
-    } else if (karafuda.preset !== "none") {
-      const ratio =
-        karafuda.preset === "custom"
-          ? karafuda.ratioPercent
-          : defaultRatioForKarafudaPreset(karafuda.preset);
-      const desired = Math.floor((targetCount * ratio + 50) / 100);
-      const capped =
-        karafuda.maxCount !== null ? Math.min(desired, karafuda.maxCount) : desired;
-      estimatedKarafudaCount = Math.min(capped, karafudaPoolCount);
-    }
-  }
+  const hasAnyKarafudaSource =
+    unselectedPoolCount > 0 || (karafuda.includeAlreadyRead && targetCount > 0);
+  const effectiveProbabilityPercent = getEffectiveKarafudaProbability(karafuda);
+  const isKarafudaActive =
+    karafuda.enabled &&
+    targetCount > 0 &&
+    hasAnyKarafudaSource &&
+    effectiveProbabilityPercent > 0 &&
+    (karafuda.maxCount === null || karafuda.maxCount > 0);
 
   return {
     targetCount,
     karafudaPoolColors,
-    karafudaPoolCount,
-    estimatedKarafudaCount,
-    totalEstimatedCount: targetCount + estimatedKarafudaCount,
+    unselectedPoolCount,
+    hasAnyKarafudaSource,
+    effectiveProbabilityPercent,
     isAllColorsSelected,
+    isKarafudaActive,
   };
 }
 
@@ -479,6 +521,35 @@ export function formatVoiceShortLabel(voice: EmbeddedVoiceId): string {
   }
 }
 
+export function formatReadingStyleLabel(style: ReadingStyle): string {
+  return READING_STYLE_LABELS_JA[style];
+}
+
+export function formatReadingStyleShortLabel(style: ReadingStyle): string {
+  switch (style) {
+    case "polite":
+      return "丁寧";
+    case "competitive":
+      return "競技";
+  }
+}
+
+export function formatCompetitiveFlowLabel(flow: CompetitiveFlow): string {
+  return COMPETITIVE_FLOW_LABELS_JA[flow];
+}
+
+export function formatReadingModeSummary(speech: SpeechSettings): string {
+  if (speech.backend === "off") {
+    return "音声オフ";
+  }
+  const voice = formatVoiceLabel(speech.voice);
+  if (speech.readingStyle === "polite") {
+    return `${voice}・丁寧`;
+  }
+  const flowLabel = speech.competitiveFlow === "kaeshi" ? "返し" : "1首";
+  return `${voice}・競技（${flowLabel}）`;
+}
+
 export interface PlaybackStageDisplay {
   readonly label: string;
   readonly shortLabel: string;
@@ -487,7 +558,71 @@ export interface PlaybackStageDisplay {
   readonly isActive: boolean;
 }
 
-export function describePlaybackStage(stage: PlaybackStage): PlaybackStageDisplay {
+export function describePlaybackStage(
+  stage: PlaybackStage,
+  isKaeshiPoemMode = false,
+): PlaybackStageDisplay {
+  if (isKaeshiPoemMode) {
+    switch (stage) {
+      case "idle":
+        return {
+          label: "待機中",
+          shortLabel: "待機",
+          activeSection: "none",
+          isRepeat: false,
+          isActive: false,
+        };
+      case "readingKami":
+        return {
+          label: "上の句を読み上げ中",
+          shortLabel: "上の句",
+          activeSection: "kami",
+          isRepeat: false,
+          isActive: true,
+        };
+      case "pauseKamiToShimo":
+        return {
+          label: "上の句 → 下の句の間合い",
+          shortLabel: "間合い",
+          activeSection: "gap",
+          isRepeat: false,
+          isActive: true,
+        };
+      case "readingShimoFirst":
+        return {
+          label: "返し（下の句）を読み上げ中",
+          shortLabel: "返し",
+          activeSection: "shimo",
+          isRepeat: false,
+          isActive: true,
+        };
+      case "pauseShimoRepeat":
+        return {
+          label: "返し → 次首の静寂間合い",
+          shortLabel: "静寂",
+          activeSection: "gap",
+          isRepeat: false,
+          isActive: true,
+        };
+      case "readingShimoSecond":
+        return {
+          label: "下の句を読み上げ中（2回目）",
+          shortLabel: "下の句②",
+          activeSection: "shimo",
+          isRepeat: true,
+          isActive: true,
+        };
+      case "completed":
+        return {
+          label: "上の句完了（次へで返し詠み）",
+          shortLabel: "完了",
+          activeSection: "none",
+          isRepeat: false,
+          isActive: false,
+        };
+    }
+  }
+
   switch (stage) {
     case "idle":
       return {

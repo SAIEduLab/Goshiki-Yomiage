@@ -6,6 +6,7 @@ import {
   PLAYBACK_RATE_MIN,
   type PlaybackStage,
   type ReadPart,
+  type ReadingStyle,
   type SpeechSettings,
 } from "../contracts/types";
 
@@ -34,6 +35,8 @@ export interface AudioSequencerDeps {
   readonly getMimeType: () => string;
   readonly onStageChange: (stage: PlaybackStage) => void;
   readonly onAutoAdvance: () => void;
+  readonly onKaeshiAdvance: () => void;
+  readonly onKaeshiTransitioningChange?: (active: boolean) => void;
   readonly onError: (error: unknown) => void;
   readonly createAudio?: () => PlayableAudio;
   readonly createObjectUrl?: (blob: Blob) => string;
@@ -57,18 +60,20 @@ function clampVolume(volume: number): number {
 function toClipTarget(
   target: SequenceTarget,
   voice: EmbeddedVoiceId,
+  style: ReadingStyle,
   part: AudioPart,
 ): AudioClipTarget {
   if (target.kind === "joka") {
-    return { kind: "joka", voice, part };
+    return { kind: "joka", voice, style, part };
   }
-  return { kind: "poem", voice, poemId: target.poemId, part };
+  return { kind: "poem", voice, style, poemId: target.poemId, part };
 }
 
 /**
- * 埋め込み音声（202クリップ）を WebView2 `HTMLAudioElement` でシーケンス再生するエンジン。
+ * 埋め込み音声（2話者×2スタイル×202＝全808クリップ）を WebView2 `HTMLAudioElement` でシーケンス再生するエンジン。
  *
  * - `preservesPitch = true` 強制＋`playbackRate` リアルタイム即時反映
+ * - 丁寧読み / 競技リズム（1首完結・返し連読）の完全シーケンス制御
  * - 世代トークンにより連打・停止・リセット時の多重再生を完全防止
  * - すべての `blob:` URL を切替・停止・破棄時に確実に `URL.revokeObjectURL` で解放
  */
@@ -82,6 +87,7 @@ export class EmbeddedAudioSequencer {
   private generation = 0;
   private playAttemptSeq = 0;
   private isPaused = false;
+  private kaeshiTransitioning = false;
   private currentStage: PlaybackStage = "idle";
   private pendingStageBeforePause: PlaybackStage | null = null;
 
@@ -133,6 +139,10 @@ export class EmbeddedAudioSequencer {
     return this.isPaused;
   }
 
+  public isKaeshiTransitioning(): boolean {
+    return this.kaeshiTransitioning;
+  }
+
   public getCurrentStage(): PlaybackStage {
     return this.currentStage;
   }
@@ -144,6 +154,7 @@ export class EmbeddedAudioSequencer {
     this.generation += 1;
     this.playAttemptSeq += 1;
     this.isPaused = false;
+    this.setKaeshiTransitioning(false);
     this.pendingStageBeforePause = null;
     this.releasePauseWaiters();
     this.clearActiveTimer();
@@ -216,7 +227,21 @@ export class EmbeddedAudioSequencer {
   }
 
   /**
-   * 試し聞き：序歌の上の句を現在の再生速度・音量で1回再生する。
+   * 競技「返し連読」モード用：現在表示中の札の下の句（返し＋余韻）→静寂間合いを再生し、
+   * 完了後に `onKaeshiAdvance()` で次札の上の句へシームレスに繋ぐ。
+   */
+  public playKaeshiAndAdvance(
+    poemId: number,
+    options?: { readonly skipFinalSilence?: boolean },
+  ): void {
+    this.stop(false);
+    const gen = this.generation;
+    const skipFinalSilence = options?.skipFinalSilence === true;
+    void this.runKaeshiTransition(poemId, skipFinalSilence, gen);
+  }
+
+  /**
+   * 試し聞き：序歌の上の句を現在選択中の話者・読み上げスタイル・再生速度・音量で1回再生する。
    */
   public async previewJokaKami(): Promise<void> {
     this.stop(true);
@@ -225,6 +250,7 @@ export class EmbeddedAudioSequencer {
       const clipBytes = await this.deps.fetchClip({
         kind: "joka",
         voice: this.settings.voice,
+        style: this.settings.readingStyle,
         part: "kami",
       });
       if (gen !== this.generation) {
@@ -245,6 +271,83 @@ export class EmbeddedAudioSequencer {
 
   public dispose(): void {
     this.stop(false);
+  }
+
+  private setKaeshiTransitioning(active: boolean): void {
+    if (this.kaeshiTransitioning !== active) {
+      this.kaeshiTransitioning = active;
+      this.deps.onKaeshiTransitioningChange?.(active);
+    }
+  }
+
+  private async runKaeshiTransition(
+    poemId: number,
+    skipFinalSilence: boolean,
+    gen: number,
+  ): Promise<void> {
+    if (this.settings.backend === "off") {
+      this.setKaeshiTransitioning(false);
+      if (gen === this.generation && !this.isCurrentlyPaused()) {
+        this.deps.onKaeshiAdvance();
+      }
+      return;
+    }
+
+    // 返しシーケンス中は話者・読み上げスタイルを固定して混在を防止
+    const voice = this.settings.voice;
+    const style = this.settings.readingStyle;
+    let shimoUrl: string | null = null;
+    this.setKaeshiTransitioning(true);
+
+    try {
+      const shimoBytes = await this.deps.fetchClip({
+        kind: "poem",
+        voice,
+        style,
+        poemId,
+        part: "shimo",
+      });
+      if (gen !== this.generation) {
+        return;
+      }
+      shimoUrl = this.createTrackedUrl(shimoBytes);
+      this.setStage("readingShimoFirst", gen);
+      const finished = await this.playSingleUrl(shimoUrl, gen);
+      this.revokeTrackedUrl(shimoUrl);
+      shimoUrl = null;
+      if (!finished || gen !== this.generation) {
+        return;
+      }
+
+      if (!skipFinalSilence) {
+        this.setStage("pauseShimoRepeat", gen);
+        const silenceOk = await this.cancellableSleep(
+          this.settings.kaeshiPauseMs,
+          gen,
+        );
+        if (!silenceOk || gen !== this.generation) {
+          return;
+        }
+      }
+
+      if (gen === this.generation && !this.isCurrentlyPaused()) {
+        this.setKaeshiTransitioning(false);
+        this.deps.onKaeshiAdvance();
+      }
+    } catch (caught: unknown) {
+      if (gen === this.generation) {
+        this.setKaeshiTransitioning(false);
+        this.setStage("idle", gen);
+        this.deps.onError(caught);
+      }
+    } finally {
+      if (shimoUrl !== null) {
+        this.revokeTrackedUrl(shimoUrl);
+      }
+      if (gen === this.generation) {
+        this.setKaeshiTransitioning(false);
+      }
+    }
   }
 
   private async runSequence(
@@ -273,18 +376,129 @@ export class EmbeddedAudioSequencer {
         return;
       }
 
-      // 1首の読み上げ中は話者を固定し、上下句で別話者が混ざるのを防ぐ
+      // 1シーケンス中は話者・読み上げスタイル・進行フローを固定して混在を防ぐ
       const voice = this.settings.voice;
-      const needKami = part === "full" || part === "kamiOnly";
-      const needShimo = part === "full" || part === "shimoOnly";
+      const style = this.settings.readingStyle;
+      const isKaeshiFlow =
+        style === "competitive" && this.settings.competitiveFlow === "kaeshi";
 
       let kamiUrl: string | null = null;
       let shimoUrl: string | null = null;
 
       try {
+        // 競技「返し連読」の序歌: 上の句 → 間合い → 下の句① → 間合い → 下の句② → 静寂 → 自動で1首目へ
+        if (isKaeshiFlow && target.kind === "joka" && part === "full") {
+          const kamiBytes = await this.deps.fetchClip(
+            toClipTarget(target, voice, style, "kami"),
+          );
+          if (gen !== this.generation) {
+            return;
+          }
+          kamiUrl = this.createTrackedUrl(kamiBytes);
+          this.setStage("readingKami", gen);
+          const kamiFinished = await this.playSingleUrl(kamiUrl, gen);
+          this.revokeTrackedUrl(kamiUrl);
+          kamiUrl = null;
+          if (!kamiFinished || gen !== this.generation) {
+            return;
+          }
+
+          this.setStage("pauseKamiToShimo", gen);
+          const gapOk = await this.cancellableSleep(
+            this.settings.kamiToShimoPauseMs,
+            gen,
+          );
+          if (!gapOk || gen !== this.generation) {
+            return;
+          }
+
+          const shimoBytes = await this.deps.fetchClip(
+            toClipTarget(target, voice, style, "shimo"),
+          );
+          if (gen !== this.generation) {
+            return;
+          }
+          shimoUrl = this.createTrackedUrl(shimoBytes);
+          this.setStage("readingShimoFirst", gen);
+          const firstFinished = await this.playSingleUrl(shimoUrl, gen);
+          if (!firstFinished || gen !== this.generation) {
+            return;
+          }
+
+          this.setStage("pauseShimoRepeat", gen);
+          const repeatGapOk = await this.cancellableSleep(
+            this.settings.repeatShimoPauseMs,
+            gen,
+          );
+          if (!repeatGapOk || gen !== this.generation) {
+            return;
+          }
+
+          this.setStage("readingShimoSecond", gen);
+          const secondFinished = await this.playSingleUrl(shimoUrl, gen);
+          this.revokeTrackedUrl(shimoUrl);
+          shimoUrl = null;
+          if (!secondFinished || gen !== this.generation) {
+            return;
+          }
+
+          this.setStage("pauseShimoRepeat", gen);
+          const kaeshiSilenceOk = await this.cancellableSleep(
+            this.settings.kaeshiPauseMs,
+            gen,
+          );
+          if (
+            kaeshiSilenceOk &&
+            gen === this.generation &&
+            !this.isCurrentlyPaused()
+          ) {
+            this.deps.onKaeshiAdvance();
+          }
+          return;
+        }
+
+        // 競技「返し連読」の本試合: 札表示時は上の句のみ詠んで札取り待機（completed）へ
+        if (isKaeshiFlow && target.kind === "poem" && part === "full") {
+          const kamiBytes = await this.deps.fetchClip(
+            toClipTarget(target, voice, style, "kami"),
+          );
+          if (gen !== this.generation) {
+            return;
+          }
+          kamiUrl = this.createTrackedUrl(kamiBytes);
+          this.setStage("readingKami", gen);
+          const kamiFinished = await this.playSingleUrl(kamiUrl, gen);
+          this.revokeTrackedUrl(kamiUrl);
+          kamiUrl = null;
+          if (!kamiFinished || gen !== this.generation) {
+            return;
+          }
+
+          this.setStage("completed", gen);
+
+          if (this.isAutoAdvanceEnabled()) {
+            const nextWaitOk = await this.cancellableSleep(
+              this.settings.nextCardPauseMs,
+              gen,
+            );
+            if (
+              nextWaitOk &&
+              gen === this.generation &&
+              !this.isCurrentlyPaused() &&
+              this.isAutoAdvanceEnabled()
+            ) {
+              this.deps.onAutoAdvance();
+            }
+          }
+          return;
+        }
+
+        const needKami = part === "full" || part === "kamiOnly";
+        const needShimo = part === "full" || part === "shimoOnly";
+
         if (needKami) {
           const kamiBytes = await this.deps.fetchClip(
-            toClipTarget(target, voice, "kami"),
+            toClipTarget(target, voice, style, "kami"),
           );
           if (gen !== this.generation) {
             return;
@@ -312,7 +526,7 @@ export class EmbeddedAudioSequencer {
 
         if (needShimo) {
           const shimoBytes = await this.deps.fetchClip(
-            toClipTarget(target, voice, "shimo"),
+            toClipTarget(target, voice, style, "shimo"),
           );
           if (gen !== this.generation) {
             return;
@@ -324,7 +538,10 @@ export class EmbeddedAudioSequencer {
             return;
           }
 
-          if (this.settings.repeatShimo) {
+          const shouldRepeatShimo =
+            this.settings.repeatShimo && !(isKaeshiFlow && target.kind === "poem");
+
+          if (shouldRepeatShimo) {
             this.setStage("pauseShimoRepeat", gen);
             const repeatGapOk = await this.cancellableSleep(
               this.settings.repeatShimoPauseMs,

@@ -24,6 +24,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["あわでこのよを", "すぐしてよとや"],
             tts_reading: ["あわでこのよを", "すぐしてよとや"],
         },
+        modern_translation: "難波の干潟に生える短い葦の節の間ほどのわずかな時間さえ、あなたに逢わずにこの一生を過ごせと言うのだろうか。",
     },
     PoemSeed {
         id: 21,
@@ -43,6 +44,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ありあけのつきを", "まちいでつるかな"],
             tts_reading: ["ありあけのつきを", "まちいでつるかな"],
         },
+        modern_translation: "すぐに行くとあなたが言ったばかりに、九月の長い夜を待ち続けて、とうとう明け方の有明の月が出るのを待ち迎えてしまったことよ。",
     },
     PoemSeed {
         id: 25,
@@ -62,6 +64,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ひとにしられで", "くるよしもがな"],
             tts_reading: ["ひとにしられで", "くるよしもがな"],
         },
+        modern_translation: "逢って共に寝るという名を持つなら、逢坂山のさねかづらを手繰り寄せるように、人に知られずあなたのもとへ通って行く方法があればよいのに。",
     },
     PoemSeed {
         id: 27,
@@ -81,6 +84,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["いつみきとてか", "こいしかるらん"],
             tts_reading: ["いつみきとてか", "こいしかるらん"],
         },
+        modern_translation: "甕の原を湧き出て流れる泉川ではないが、いったいいつあの人に逢ったというので、これほどまでに恋しく思われるのだろう。",
     },
     PoemSeed {
         id: 43,
@@ -100,6 +104,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["むかしはものを", "おもわざりけり"],
             tts_reading: ["むかしわものを", "おもわざりけり"],
         },
+        modern_translation: "あなたと結ばれたあとの切なく苦しい心にくらべれば、逢う前の昔など、恋の物思いをしていたうちにも入らなかったのだなあ。",
     },
     PoemSeed {
         id: 44,
@@ -119,6 +124,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ひとをもみをも", "うらみざらまし"],
             tts_reading: ["ひとをもみをも", "うらみざらまし"],
         },
+        modern_translation: "もし逢うということがこの世にまったくなかったなら、かえってつれない相手も自分の身も恨まずにすんだだろうに。",
     },
     PoemSeed {
         id: 45,
@@ -138,6 +144,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["みのいたずらに", "なりぬべきかな"],
             tts_reading: ["みのいたずらに", "なりぬべきかな"],
         },
+        modern_translation: "私が恋死にしてもかわいそうだと言ってくれそうな人は誰も思い浮かばないまま、この身はむなしく朽ち果ててしまいそうだ。",
     },
     PoemSeed {
         id: 49,
@@ -157,6 +164,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ひるはきえつつ", "ものをこそおもえ"],
             tts_reading: ["ひるわきえつつ", "ものをこそおもえ"],
         },
+        modern_translation: "宮中の門を守る衛士が焚くかがり火のように、夜は恋心が激しく燃え上がり、昼は消え入る心地であの人を思い続けている。",
     },
     PoemSeed {
         id: 52,
@@ -176,6 +184,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["なおうらめしき", "あさぼらけかな"],
             tts_reading: ["なおうらめしき", "あさぼらけかな"],
         },
+        modern_translation: "夜が明けてもまた日が暮れて逢えるとはわかっていながら、やはりあなたと別れなければならない夜明けは恨めしいことよ。",
     },
     PoemSeed {
         id: 53,
@@ -195,6 +204,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["いかにひさしき", "ものとかわしる"],
             tts_reading: ["いかにひさしき", "ものとかわしる"],
         },
+        modern_translation: "嘆きながら独りで寝る夜が明けるまでの間がどれほど長くつらいものか、遅く訪ねたあなたにわかるはずもないのに。",
     },
     PoemSeed {
         id: 56,
@@ -214,6 +224,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["いまひとたびの", "おうこともがな"],
             tts_reading: ["いまひとたびの", "おうこともがな"],
         },
+        modern_translation: "まもなくこの世を去るであろう私の、あの世へ持って行く思い出に、せめてもう一度だけあなたに逢いたいものだ。",
     },
     PoemSeed {
         id: 63,
@@ -233,6 +244,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ひとづてならで", "いうよしもがな"],
             tts_reading: ["ひとずてならで", "ゆうよしもがな"],
         },
+        modern_translation: "今となってはもうきっぱり諦めようと、せめてその一言だけでも、人づてではなく直接あなたに伝える方法があればよいのに。",
     },
     PoemSeed {
         id: 64,
@@ -252,6 +264,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["あらわれわたる", "せぜのあじろぎ"],
             tts_reading: ["あらわれわたる", "せぜのあじろぎ"],
         },
+        modern_translation: "ほのぼのと夜が明けるころ、宇治川の川霧が途切れ途切れに晴れるにつれ、浅瀬のあちこちに網代木が次々と姿を現してくる。",
     },
     PoemSeed {
         id: 67,
@@ -271,6 +284,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["かいなくたたん", "なこそおしけれ"],
             tts_reading: ["かいなくたたん", "なこそおしけれ"],
         },
+        modern_translation: "春の夜の短い夢のようにはかないその腕枕を借りただけで、何の実もない浮き名が立ってしまうのはいかにも惜しいことよ。",
     },
     PoemSeed {
         id: 77,
@@ -290,6 +304,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["われてもすえに", "あわんとぞおもう"],
             tts_reading: ["われてもすえに", "あわんとぞおもう"],
         },
+        modern_translation: "流れが速く岩にせき止められて二つに分かれる急流のように、今は離れ離れになっても、きっと将来また逢おうと思う。",
     },
     PoemSeed {
         id: 88,
@@ -309,6 +324,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["みをつくしてや", "こいわたるべき"],
             tts_reading: ["みをつくしてや", "こいわたるべき"],
         },
+        modern_translation: "難波江の蘆の刈り根のひと節のように、ほんの一夜だけの仮寝の契りのために、この身を尽くして恋い続けなければならないのか。",
     },
     PoemSeed {
         id: 90,
@@ -328,6 +344,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["ぬれにぞぬれし", "いろはかわらず"],
             tts_reading: ["ぬれにぞぬれし", "いろわかわらず"],
         },
+        modern_translation: "つれないあの人に見せてやりたいものだ。雄島の漁師の袖でさえ潮に濡れても色は変わらないのに、私の袖は血の涙で色まで変わってしまった。",
     },
     PoemSeed {
         id: 95,
@@ -347,6 +364,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["わがたつそまに", "すみぞめのそで"],
             tts_reading: ["わがたつそまに", "すみぞめのそで"],
         },
+        modern_translation: "身の程知らずのおこがましいことながら、つらい世に生きる人々を救おうと、比叡山に立つ私の墨染の袖を広くおおい掛けることよ。",
     },
     PoemSeed {
         id: 98,
@@ -366,6 +384,7 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["みそぎぞなつの", "しるしなりける"],
             tts_reading: ["みそぎぞなつの", "しるしなりける"],
         },
+        modern_translation: "楢の葉に涼しい風がそよぐならの小川の夕暮れはすっかり秋めいて、ただ川辺のみそぎだけがまだ夏である証なのだなあ。",
     },
     PoemSeed {
         id: 99,
@@ -385,5 +404,6 @@ pub const ORANGE_POEMS: [PoemSeed; 20] = [
             modern_kana: ["よをおもうゆえに", "ものおもうみは"],
             tts_reading: ["よをおもうゆえに", "ものおもうみわ"],
         },
+        modern_translation: "人が愛おしくもあり、また恨めしくも思われることよ。どうしようもなく世の行く末を案じて、絶えず物思いに沈む私の身にとっては。",
     },
 ];

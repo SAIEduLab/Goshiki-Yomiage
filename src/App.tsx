@@ -10,6 +10,7 @@ import {
   type Color,
   type ColorCount,
   type EmbeddedVoiceId,
+  type ReadingStyle,
 } from "./contracts/types";
 import {
   type SessionHookOptions,
@@ -37,6 +38,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [hideCardText, setHideCardText] = useState(false);
   const [showDiffHighlight, setShowDiffHighlight] = useState(true);
+  const [showTranslation, setShowTranslation] = useState(false);
   const [writingMode, setWritingMode] = useState<WritingMode>("horizontal");
   // 履歴パネルは初期閉じ（クリックで優雅にドロワー開閉）
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -46,6 +48,8 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
     session.localPlaybackStage !== "idle"
       ? session.localPlaybackStage
       : (session.snapshot?.playbackStage ?? "idle");
+  const activeKarafuda =
+    session.snapshot?.settings.karafuda ?? session.draftSettings.karafuda;
   const history = session.snapshot?.history ?? [];
   const currentCard = session.snapshot?.currentCard ?? null;
   const progress = session.snapshot?.progress ?? null;
@@ -127,6 +131,9 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
       } else if (lower === "h") {
         event.preventDefault();
         setHideCardText((prev) => !prev);
+      } else if (lower === "t") {
+        event.preventDefault();
+        setShowTranslation((prev) => !prev);
       }
     };
 
@@ -163,6 +170,16 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
       speech: {
         ...prev.speech,
         voice: nextVoice,
+      },
+    }));
+  };
+
+  const handleChangeReadingStyle = (nextStyle: ReadingStyle) => {
+    session.updateDraftSettings((prev) => ({
+      ...prev,
+      speech: {
+        ...prev.speech,
+        readingStyle: nextStyle,
       },
     }));
   };
@@ -285,9 +302,27 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
                   >
                     <div className="section-header">
                       <h2 id="match-options-heading" className="section-title">
-                        進行
+                        進行・表示
                       </h2>
                     </div>
+
+                    <label className="toggle-row">
+                      <span className="toggle-text">
+                        <span className="toggle-label-main">
+                          現代語訳を表示（T）
+                        </span>
+                      </span>
+                      <span className="wa-switch">
+                        <input
+                          type="checkbox"
+                          checked={showTranslation}
+                          onChange={(event) => {
+                            setShowTranslation(event.currentTarget.checked);
+                          }}
+                        />
+                        <span className="wa-switch-track" aria-hidden="true" />
+                      </span>
+                    </label>
 
                     <label className="toggle-row">
                       <span className="toggle-text">
@@ -361,6 +396,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
             phase={phase}
             playbackStage={playbackStage}
             settings={session.draftSettings}
+            activeKarafuda={activeKarafuda}
             colorCounts={colorCounts}
             joka={joka}
             currentCard={currentCard}
@@ -368,6 +404,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
             progress={progress}
             hideCardText={hideCardText}
             showDiffHighlight={showDiffHighlight}
+            showTranslation={showTranslation}
             writingMode={writingMode}
             isBusy={session.isBusy}
             onToggleHideCardText={() => {
@@ -375,6 +412,9 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
             }}
             onToggleDiffHighlight={() => {
               setShowDiffHighlight((prev) => !prev);
+            }}
+            onToggleTranslation={() => {
+              setShowTranslation((prev) => !prev);
             }}
             onChangeWritingMode={setWritingMode}
             onStartSession={session.startSession}
@@ -388,11 +428,15 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
             selectedColorCount={session.draftSettings.selectedColors.length}
             speechBackend={session.draftSettings.speech.backend}
             selectedVoice={session.draftSettings.speech.voice}
+            readingStyle={session.draftSettings.speech.readingStyle}
+            competitiveFlow={session.draftSettings.speech.competitiveFlow}
+            isKaeshiTransitioning={session.isKaeshiTransitioning}
             playbackRate={session.draftSettings.speech.playbackRate}
             audioMeta={audioMeta}
             isBusy={session.isBusy}
             isPreviewingVoice={session.isPreviewingVoice}
             onChangeVoice={handleChangeVoice}
+            onChangeReadingStyle={handleChangeReadingStyle}
             onChangePlaybackRate={handleChangePlaybackRate}
             onPrimaryAction={handlePrimaryAction}
             onReread={session.rereadCurrent}
@@ -408,6 +452,7 @@ export function App({ ipcClient = ipc, audioOptions }: AppProps) {
       {isHistoryOpen ? (
         <HistoryPanel
           history={history}
+          showTranslation={showTranslation}
           onClose={() => {
             setIsHistoryOpen(false);
           }}
