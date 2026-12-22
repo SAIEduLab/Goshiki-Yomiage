@@ -70,7 +70,7 @@ VOICE_PROFILES: dict[str, dict[str, Any]] = {
         "voice_id": "metan",
         "speaker_id": 2,
         "singer_id": 3002,
-        "competitive_root_midi": 62,  # D4 (日本伝統 民謡・陽音階: D4-E4-F4-G4)
+        "competitive_high_midi": 62.5,  # 302.3 Hz（丁寧読み中央値と一致する腹の据わった中音域）
         "expected_speaker_name": "四国めたん",
         "expected_style_name": "ノーマル",
         "default_credit": "VOICEVOX:四国めたん",
@@ -79,7 +79,7 @@ VOICE_PROFILES: dict[str, dict[str, Any]] = {
         "voice_id": "zundamon",
         "speaker_id": 3,
         "singer_id": 3003,
-        "competitive_root_midi": 64,  # E4 (日本伝統 民謡・陽音階: E4-F#4-G4-A4)
+        "competitive_high_midi": 64.0,  # 329.6 Hz（キンキン感を抑えた明朗で落ち着いた張り域）
         "expected_speaker_name": "ずんだもん",
         "expected_style_name": "ノーマル",
         "default_credit": "VOICEVOX:ずんだもん",
@@ -88,36 +88,76 @@ VOICE_PROFILES: dict[str, dict[str, Any]] = {
 VOICE_ORDER: tuple[str, ...] = ("metan", "zundamon")
 STYLE_ORDER: tuple[str, ...] = ("polite", "competitive")
 
-# 競技リズム（VOICEVOX ハミング合成）用 教師ソングモデル＆韻律設計定数
+# 競技リズム（全日本かるた協会 公式5・3・1・6方式 2音一直線朗詠＋息圧LPFにんじん型余韻）定数
 COMPETITIVE_TEACHER_SPEAKER_ID = 6000
 COMPETITIVE_TEACHER_EXPECTED_NAME = "波音リツ"
 COMPETITIVE_TEACHER_EXPECTED_STYLE = "ノーマル"
 COMPETITIVE_TEACHER_CREDIT = "VOICEVOX:波音リツ"
 VOICEVOX_SING_FPS = 93.75  # 24000 / 256
 
-# 競技リズム 音階オフセット（低め開始・中音繋ぎ・張り高音・二句/四句頂点: 陽音階 0, +2, +3, +5 半音）
-COMPETITIVE_SCALE_INTERVALS: tuple[int, int, int, int] = (0, 2, 3, 5)
-COMPETITIVE_LEAD_SILENCE_SEC = 0.08
+# 2音一直線音程設計（歌頭1・4句は -2.8半音、連結句頭2・3・5句は -1.6半音から一定高音へ滑らかに接続）
+COMPETITIVE_SONG_HEAD_DROP_ST = 2.8
+COMPETITIVE_LINK_HEAD_DROP_ST = 1.6
+COMPETITIVE_LEAD_SILENCE_SEC = 0.14  # 先頭子音の十分なヘッドルーム確保用
 COMPETITIVE_TAIL_SILENCE_SEC = 0.16
-COMPETITIVE_PAUSE_KU1_TO_KU2_SEC = 0.14
-COMPETITIVE_PAUSE_KU2_TO_KU3_SEC = 0.16
-COMPETITIVE_PAUSE_SHIMO_SEC = 0.16
-COMPETITIVE_NORMAL_MORA_SEC = 0.195
-COMPETITIVE_JIAMARI_MORA_SEC = 0.175
-COMPETITIVE_KIMARIJI_HEAD_SEC = 0.205
-COMPETITIVE_KU1_END_SEC = 0.40
-COMPETITIVE_KU2_END_SEC = 0.45
-COMPETITIVE_KU3_PENULT_SEC = 0.29
-COMPETITIVE_KU3_TAIL_SEC = 0.72
-COMPETITIVE_KU4_END_SEC = 0.45
-COMPETITIVE_KU5_PENULT_SEC = 0.25
-COMPETITIVE_SHIMO_YOIN_SEC = 2.00
-COMPETITIVE_SHIMO_YOIN_N_VOWEL_SEC = 1.32
-COMPETITIVE_SHIMO_YOIN_N_CLOSE_SEC = 0.68
-COMPETITIVE_KU_END_N_VOWEL_SEC = 0.34
-COMPETITIVE_KU_END_N_CLOSE_SEC = 0.22
-COMPETITIVE_KU3_TAIL_N_VOWEL_SEC = 0.46
-COMPETITIVE_KU3_TAIL_N_CLOSE_SEC = 0.30
+COMPETITIVE_BARE_VOWEL_KU_SEP_SEC = 0.0853  # 裸母音開始句境界のみ 8フレーム(85ms)の無声声門リセット（偽子音防止）
+
+# 公式 5・3・1・6 方式 拍・伸ばし・余韻設計（上の句 約5.8〜6.4秒 / 下の句 本体約4.5秒＋余韻約2.5秒）
+COMPETITIVE_KAMI_NORMAL_MORA_SEC = 0.205
+COMPETITIVE_KAMI_JIAMARI_MORA_SEC = 0.190
+COMPETITIVE_KAMI_OYAMA_NORMAL_MORA_SEC = 0.212
+COMPETITIVE_KAMI_OYAMA_JIAMARI_MORA_SEC = 0.198
+COMPETITIVE_KAMI_HEAD_MORA_SEC = 0.215
+COMPETITIVE_KU1_LONG_SEC = 0.92
+COMPETITIVE_KU2_SHORT_SEC = 0.60
+COMPETITIVE_KU2_OYAMA_LONG_SEC = 0.94
+COMPETITIVE_KU3_PRE_SHORT_SEC = 0.60
+COMPETITIVE_KU3_TAIL_SEC = 0.90
+
+COMPETITIVE_SHIMO_NORMAL_MORA_SEC = 0.205
+COMPETITIVE_SHIMO_JIAMARI_MORA_SEC = 0.190
+COMPETITIVE_SHIMO_HEAD_MORA_SEC = 0.215
+COMPETITIVE_KU4_MID_SHORT_SEC = 0.60
+COMPETITIVE_KU4_LONG_SEC = 0.92
+COMPETITIVE_KU5_PRE_SHORT_SEC = 0.60
+COMPETITIVE_KU5_PENULT_SEC = 0.205
+COMPETITIVE_SHIMO_YOIN_SEC = 2.52
+
+# 全日本かるた協会 公式『競技かるた読手テキスト（令和7年4月改訂版）』全101首 伸ばし位置テーブル
+# 1) 大山札6首（1句目末伸ばしなし・2句目まで一気に読み2句目末を長く伸ばす）
+OYAMA_POEM_IDS: frozenset[int] = frozenset({11, 15, 31, 50, 64, 76})
+
+# 2) 上の句3句目 最後2字前を伸ばす必須例外3首
+KU3_STRETCH_BEFORE_LAST2_MANDATORY_IDS: frozenset[int] = frozenset({8, 83, 93})
+
+# 3) 上の句3句目 最後1字前／2字前どちらでも可の22首（公式テキスト一覧表記に準拠し2字前を採用）
+KU3_STRETCH_EITHER_1_OR_2_IDS: frozenset[int] = frozenset({
+    7, 13, 15, 17, 20, 24, 27, 28, 30, 41, 42,
+    46, 48, 49, 50, 51, 62, 73, 79, 86, 88, 95,
+})
+KU3_STRETCH_BEFORE_LAST2_ALL_IDS: frozenset[int] = (
+    KU3_STRETCH_BEFORE_LAST2_MANDATORY_IDS | KU3_STRETCH_EITHER_1_OR_2_IDS
+)
+
+# 4) 下の句5句目 最後3字前を伸ばす例外11首（「もがな」「思へ」「思ふ」「なくに」「ものを」）
+KU5_STRETCH_BEFORE_LAST3_IDS: frozenset[int] = frozenset({
+    14, 20, 25, 34, 49, 54, 56, 63, 74, 77, 80,
+})
+
+# 5) 全101首 4句目途中伸ばし位置（hiragana_to_expected_moras 0始まりインデックス）
+KU4_MID_STRETCH_MORA_IDX: dict[int | str, int] = {
+    "joka": 2,
+    1: 1, 2: 2, 3: 4, 4: 2, 5: 1, 6: 3, 7: 3, 8: 1, 9: 2, 10: 2,
+    11: 3, 12: 3, 13: 2, 14: 4, 15: 1, 16: 3, 17: 1, 18: 2, 19: 2, 20: 1,
+    21: 4, 22: 1, 23: 2, 24: 3, 25: 2, 26: 1, 27: 3, 28: 3, 29: 1, 30: 3,
+    31: 3, 32: 3, 33: 4, 34: 2, 35: 2, 36: 2, 37: 3, 38: 2, 39: 3, 40: 2,
+    41: 1, 42: 2, 43: 3, 44: 3, 45: 1, 46: 3, 47: 3, 48: 3, 49: 2, 50: 2,
+    51: 2, 52: 1, 53: 2, 54: 2, 55: 2, 56: 1, 57: 4, 58: 3, 59: 3, 60: 1,
+    61: 1, 62: 1, 63: 3, 64: 3, 65: 2, 66: 3, 67: 3, 68: 4, 69: 3, 70: 3,
+    71: 2, 72: 3, 73: 3, 74: 4, 75: 2, 76: 3, 77: 3, 78: 2, 79: 4, 80: 3,
+    81: 1, 82: 2, 83: 2, 84: 2, 85: 2, 86: 4, 87: 1, 88: 1, 89: 3, 90: 3,
+    91: 2, 92: 3, 93: 2, 94: 3, 95: 1, 96: 3, 97: 2, 98: 3, 99: 1, 100: 1,
+}
 
 # 競技ハミング合成での歴史的仮名遣い由来オ段長音（「てふ／けふ／あふ」由来の厳密8クリップのみ）
 # 動詞語尾「おもう／さそう／かよう／おうる／とう／おおう」や語境界「の・うら」はそのまま ウ を維持する
@@ -157,14 +197,14 @@ MAX_DURATION_SEC = 15.0
 MIN_SEC_PER_MORA_SPEECH = 0.14
 MAX_SEC_PER_MORA_SPEECH = 0.30
 
-COMPETITIVE_MIN_DURATION_KAMI_SEC = 3.8
-COMPETITIVE_MAX_DURATION_KAMI_SEC = 7.0
-COMPETITIVE_MIN_DURATION_SHIMO_SEC = 4.2
-COMPETITIVE_MAX_DURATION_SHIMO_SEC = 7.5
-COMPETITIVE_MIN_SEC_PER_MORA_KAMI = 0.20
-COMPETITIVE_MAX_SEC_PER_MORA_KAMI = 0.36
-COMPETITIVE_MIN_SEC_PER_MORA_SHIMO = 0.26
-COMPETITIVE_MAX_SEC_PER_MORA_SHIMO = 0.44
+COMPETITIVE_MIN_DURATION_KAMI_SEC = 5.4
+COMPETITIVE_MAX_DURATION_KAMI_SEC = 6.9
+COMPETITIVE_MIN_DURATION_SHIMO_SEC = 6.6
+COMPETITIVE_MAX_DURATION_SHIMO_SEC = 7.9
+COMPETITIVE_MIN_SEC_PER_MORA_KAMI = 0.26
+COMPETITIVE_MAX_SEC_PER_MORA_KAMI = 0.41
+COMPETITIVE_MIN_SEC_PER_MORA_SHIMO = 0.38
+COMPETITIVE_MAX_SEC_PER_MORA_SHIMO = 0.56
 COMPETITIVE_MAX_LEADING_SILENCE_SEC = 0.35
 
 MAX_PEAK_DB = -0.5  # 音割れゼロ確認
@@ -816,29 +856,52 @@ def apply_competitive_long_o(clip_id: str, tts_ku: str) -> str:
     return result
 
 
-def build_competitive_score(
+def midi_to_hz(midi: float) -> float:
+    return 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+
+
+def competitive_linguistic_mora_factor(mora: str, is_before_stretch: bool) -> float:
+    """非伸ばし部の機械的等拍感を和らげる微細アゴーギク係数（±6%程度）。"""
+    cons, vow = MORA_PHONEME_MAP[mora]
+    factor = 1.0
+    if cons is None:
+        factor *= 0.95
+    elif cons in ("ts", "ch", "sh", "s", "k", "t", "p"):
+        factor *= 1.04
+    elif cons in ("r", "y", "w"):
+        factor *= 0.97
+    if vow in ("a", "o"):
+        factor *= 1.02
+    elif vow in ("i", "u"):
+        factor *= 0.98
+    if is_before_stretch:
+        factor *= 1.04
+    return max(0.92, min(1.08, factor))
+
+
+def build_competitive_mora_plan(
     spec: ClipSpec,
-    root_midi: int,
     clip_override: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[str], list[str], list[float]]:
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """
-    五色百人一首 競技会・練習動画向けの読唱楽譜（陽音階 0/+2/+3/+5 半音・約2.0秒余韻）を構築する。
-    字余り（6音/8音句）・末尾「ん」・一字決まり・拗音・オ段長音すべてを汎用処理する。
+    全日本かるた協会 公式『競技かるた読手テキスト（令和7年4月改訂版）』の5・3・1・6方式に基づく
+    全101首モーラ計画を構築する（大山札6首・3句例外3+22首・5句例外11首・全101首4句途中伸ばし対応）。
     """
     ov = clip_override or {}
     tts_override = ov.get("tts_reading")
     tts_kus = tuple(tts_override) if tts_override is not None else spec.tts_reading
-    root = int(ov.get("root_midi", root_midi))
-    low_off, mid_off, high_off, climax_off = COMPETITIVE_SCALE_INTERVALS
-    is_shimo = spec.part == "shimo"
 
-    notes: list[dict[str, Any]] = [
-        {"key": None, "frame_length": sec_to_sing_frames(COMPETITIVE_LEAD_SILENCE_SEC), "lyric": ""}
-    ]
-    note_meta: list[dict[str, Any]] = [{"role": "lead"}]
+    pid = spec.poem_id
+    is_shimo = spec.part == "shimo"
+    is_oyama = (pid in OYAMA_POEM_IDS) if pid is not None else False
+    ku3_last2 = (pid in KU3_STRETCH_BEFORE_LAST2_ALL_IDS) if pid is not None else False
+    ku5_last3 = (pid in KU5_STRETCH_BEFORE_LAST3_IDS) if pid is not None else False
+    ku4_key: int | str = "joka" if pid is None else pid
+    ku4_mid = KU4_MID_STRETCH_MORA_IDX[ku4_key]
+
+    plan: list[dict[str, Any]] = []
     expected_moras_all: list[str] = []
     sing_moras_all: list[str] = []
-    pause_secs: list[float] = []
 
     for ku_idx, tts_ku in enumerate(tts_kus):
         expected_ku_moras = hiragana_to_expected_moras(tts_ku)
@@ -846,214 +909,507 @@ def build_competitive_score(
         moras = hiragana_to_expected_moras(sing_ku_text)
         expected_moras_all.extend(expected_ku_moras)
         sing_moras_all.extend(moras)
+
         n = len(moras)
-        is_first_ku = ku_idx == 0
-        is_last_ku = ku_idx == len(tts_kus) - 1
         ends_with_n = n >= 2 and moras[-1] == "ン"
         expected_len = 7 if (is_shimo or ku_idx == 1) else 5
-        normal_dur = COMPETITIVE_NORMAL_MORA_SEC if n <= expected_len else COMPETITIVE_JIAMARI_MORA_SEC
 
-        for i, mora in enumerate(moras):
-            # --- 音高設計（日本伝統 陽音階: 1音目低め明瞭→2音目以降堂々張り→句末落ち着き） ---
-            if not is_shimo:
-                if ku_idx == 0:
-                    if i == 0:
-                        key = root + low_off
-                    elif i < n - 1:
-                        key = root + high_off
-                    else:
-                        key = root + mid_off
-                elif ku_idx == 1:
-                    if i == 0:
-                        key = root + mid_off
-                    elif i < n - 2:
-                        key = root + climax_off
-                    elif i == n - 2:
-                        key = root + high_off
-                    else:
-                        key = root + mid_off
-                else:
-                    if i == 0:
-                        key = root + mid_off
-                    elif i < n - 2:
-                        key = root + high_off
-                    elif i == n - 2:
-                        key = root + (low_off if ends_with_n else mid_off)
-                    else:
-                        key = root + low_off
+        if not is_shimo:
+            base_dur = (
+                COMPETITIVE_KAMI_NORMAL_MORA_SEC
+                if n <= expected_len
+                else COMPETITIVE_KAMI_JIAMARI_MORA_SEC
+            )
+            if is_oyama and ku_idx in (0, 1):
+                base_dur = (
+                    COMPETITIVE_KAMI_OYAMA_NORMAL_MORA_SEC
+                    if n <= expected_len
+                    else COMPETITIVE_KAMI_OYAMA_JIAMARI_MORA_SEC
+                )
+            head_dur = COMPETITIVE_KAMI_HEAD_MORA_SEC
+        else:
+            base_dur = (
+                COMPETITIVE_SHIMO_NORMAL_MORA_SEC
+                if n <= expected_len
+                else COMPETITIVE_SHIMO_JIAMARI_MORA_SEC
+            )
+            head_dur = COMPETITIVE_SHIMO_HEAD_MORA_SEC
+
+        ku_head_low = not (not is_shimo and is_oyama and ku_idx == 1)
+        is_song_head = ku_idx == 0
+
+        ku3_pre_idx = (n - 3) if (ku3_last2 and n >= 4) else (n - 2)
+        ku5_pre_idx = (n - 4) if (ku5_last3 and n >= 5) else (n - 3)
+
+        stretch_indices: set[int] = set()
+        if not is_shimo:
+            if ku_idx == 0 and not is_oyama:
+                stretch_indices.add(n - 1)
+            elif ku_idx == 1:
+                stretch_indices.add(n - 1)
+            elif ku_idx == 2:
+                stretch_indices.add(ku3_pre_idx)
+                stretch_indices.add(n - 1)
+        else:
+            if ku_idx == 0:
+                stretch_indices.add(ku4_mid)
+                stretch_indices.add(n - 1)
             else:
-                if ku_idx == 0:
-                    if i == 0:
-                        key = root + low_off
-                    elif i < n - 2:
-                        key = root + climax_off
-                    elif i == n - 2:
-                        key = root + high_off
-                    else:
-                        key = root + mid_off
-                else:
-                    if i == 0:
-                        key = root + mid_off
-                    elif i < n - 2:
-                        key = root + high_off
-                    elif i == n - 2:
-                        key = root + (low_off if ends_with_n else mid_off)
-                    else:
-                        key = root + low_off
+                stretch_indices.add(ku5_pre_idx)
+                stretch_indices.add(n - 1)
 
-            # --- 拍・伸長・余韻設計 ---
+        for i, m in enumerate(moras):
+            pitch_kind = "high"
+            if i == 0 and ku_head_low:
+                pitch_kind = "song_head" if is_song_head else "link_head"
+
             role = "normal"
-            if is_last_ku and is_shimo:
-                if ends_with_n and i == n - 2:
-                    dur = COMPETITIVE_SHIMO_YOIN_N_VOWEL_SEC
-                    role = "shimo_yoin_vowel"
-                elif ends_with_n and i == n - 1:
-                    dur = COMPETITIVE_SHIMO_YOIN_N_CLOSE_SEC
-                    role = "shimo_yoin_n"
-                elif not ends_with_n and i == n - 1:
-                    dur = COMPETITIVE_SHIMO_YOIN_SEC
-                    role = "shimo_yoin"
-                elif not ends_with_n and i == n - 2:
-                    dur = COMPETITIVE_KU5_PENULT_SEC
-                    role = "pre_yoin"
-                else:
-                    dur = normal_dur
-            elif is_last_ku and not is_shimo:
-                if ends_with_n and i == n - 2:
-                    dur = COMPETITIVE_KU3_TAIL_N_VOWEL_SEC
-                    role = "kami_tail_vowel"
-                elif ends_with_n and i == n - 1:
-                    dur = COMPETITIVE_KU3_TAIL_N_CLOSE_SEC
-                    role = "kami_tail_n"
-                elif not ends_with_n and i == n - 1:
-                    dur = COMPETITIVE_KU3_TAIL_SEC
-                    role = "kami_tail"
-                elif not ends_with_n and i == n - 2:
-                    dur = COMPETITIVE_KU3_PENULT_SEC
-                    role = "ku3_lift"
-                else:
-                    dur = normal_dur
-            else:
-                if is_first_ku and not is_shimo and i == 0:
-                    dur = COMPETITIVE_KIMARIJI_HEAD_SEC
-                    role = "kimariji_head"
-                elif ends_with_n and i == n - 2:
-                    dur = COMPETITIVE_KU_END_N_VOWEL_SEC
-                    role = "ku_end_vowel"
-                elif ends_with_n and i == n - 1:
-                    dur = COMPETITIVE_KU_END_N_CLOSE_SEC
-                    role = "ku_end_n"
-                elif not ends_with_n and i == n - 1:
-                    if not is_shimo and ku_idx == 0:
-                        dur = COMPETITIVE_KU1_END_SEC
-                    elif not is_shimo:
-                        dur = COMPETITIVE_KU2_END_SEC
-                    else:
-                        dur = COMPETITIVE_KU4_END_SEC
-                    role = "ku_end"
-                else:
-                    dur = normal_dur
+            is_before_st = (i + 1) in stretch_indices
+            dur = (head_dur if pitch_kind != "high" else base_dur) * competitive_linguistic_mora_factor(
+                m, is_before_st
+            )
 
-            notes.append({"key": key, "frame_length": sec_to_sing_frames(dur), "lyric": mora})
-            note_meta.append({"role": role, "key": key, "dur_sec": dur})
-
-        if ku_idx < len(tts_kus) - 1:
             if not is_shimo:
-                p_sec = COMPETITIVE_PAUSE_KU1_TO_KU2_SEC if ku_idx == 0 else COMPETITIVE_PAUSE_KU2_TO_KU3_SEC
+                if ku_idx == 0:
+                    if not is_oyama:
+                        if ends_with_n and i == n - 2:
+                            dur = 0.26
+                            role = "ku1_pre_n"
+                        elif i == n - 1:
+                            dur = COMPETITIVE_KU1_LONG_SEC - (0.08 if ends_with_n else 0.0)
+                            role = "ku1_long"
+                elif ku_idx == 1:
+                    target_ku2_end = COMPETITIVE_KU2_OYAMA_LONG_SEC if is_oyama else COMPETITIVE_KU2_SHORT_SEC
+                    if ends_with_n and i == n - 2:
+                        dur = 0.24
+                        role = "ku2_pre_n"
+                    elif i == n - 1:
+                        dur = target_ku2_end - (0.06 if ends_with_n else 0.0)
+                        role = "ku2_long" if is_oyama else "ku2_short"
+                else:
+                    if i == ku3_pre_idx:
+                        dur = COMPETITIVE_KU3_PRE_SHORT_SEC
+                        role = "ku3_pre"
+                    elif i == n - 1:
+                        if ends_with_n:
+                            dur = COMPETITIVE_KU3_TAIL_SEC - 0.10
+                            role = "kami_tail_n"
+                        else:
+                            dur = COMPETITIVE_KU3_TAIL_SEC
+                            role = "kami_tail"
+                    elif ends_with_n and i == n - 2 and i != ku3_pre_idx:
+                        dur = 0.25
+                        role = "kami_tail_pre_n"
             else:
-                p_sec = COMPETITIVE_PAUSE_SHIMO_SEC
-            pause_secs.append(p_sec)
-            notes.append({"key": None, "frame_length": sec_to_sing_frames(p_sec), "lyric": ""})
-            note_meta.append({"role": "pause"})
+                if ku_idx == 0:
+                    if i == ku4_mid:
+                        dur = COMPETITIVE_KU4_MID_SHORT_SEC
+                        role = "ku4_mid"
+                    elif ends_with_n and i == n - 2 and i != ku4_mid:
+                        dur = 0.26
+                        role = "ku4_pre_n"
+                    elif i == n - 1:
+                        dur = COMPETITIVE_KU4_LONG_SEC - (0.08 if ends_with_n else 0.0)
+                        role = "ku4_long"
+                else:
+                    if i == ku5_pre_idx:
+                        dur = COMPETITIVE_KU5_PRE_SHORT_SEC
+                        role = "ku5_pre"
+                    elif i == n - 1:
+                        if ends_with_n:
+                            dur = COMPETITIVE_SHIMO_YOIN_SEC - 0.14
+                            role = "shimo_yoin_n"
+                        else:
+                            dur = COMPETITIVE_SHIMO_YOIN_SEC
+                            role = "shimo_yoin"
+                    elif i == n - 2:
+                        if ends_with_n:
+                            dur = 0.28
+                            role = "shimo_yoin_pre_n"
+                        else:
+                            dur = COMPETITIVE_KU5_PENULT_SEC * competitive_linguistic_mora_factor(m, True)
+                            role = "ku5_penult"
+                    elif i > ku5_pre_idx:
+                        dur = COMPETITIVE_KU5_PENULT_SEC * competitive_linguistic_mora_factor(m, False)
+                        role = "ku5_penult"
+
+            plan.append(
+                {
+                    "ku_idx": ku_idx,
+                    "mora_idx": i,
+                    "ku_len": n,
+                    "mora": m,
+                    "pitch_kind": pitch_kind,
+                    "dur": dur,
+                    "role": role,
+                    "is_ku_boundary": i == 0 and ku_idx > 0 and ku_head_low,
+                    "is_stretch": role
+                    in ("ku1_long", "ku2_short", "ku2_long", "ku3_pre", "ku4_mid", "ku4_long", "ku5_pre"),
+                    "next_is_stretch": (i + 1) in stretch_indices,
+                }
+            )
+
+    return plan, expected_moras_all, sing_moras_all
+
+
+def build_competitive_score(
+    spec: ClipSpec,
+    high_midi: float,
+    clip_override: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str], list[str], list[float], float]:
+    """2音一直線朗詠用 VOICEVOX ソング楽譜を構築する（子音無傷保護のため裸母音句境界のみ極小休符）。"""
+    ov = clip_override or {}
+    eff_high_midi = float(ov.get("high_midi", high_midi))
+    high_key = int(round(eff_high_midi))
+    song_head_key = int(round(eff_high_midi - COMPETITIVE_SONG_HEAD_DROP_ST))
+    link_head_key = int(round(eff_high_midi - COMPETITIVE_LINK_HEAD_DROP_ST))
+
+    plan, expected_moras_all, sing_moras_all = build_competitive_mora_plan(spec, clip_override=clip_override)
+    notes: list[dict[str, Any]] = [
+        {"key": None, "frame_length": sec_to_sing_frames(COMPETITIVE_LEAD_SILENCE_SEC), "lyric": ""}
+    ]
+    pause_secs: list[float] = []
+
+    for item in plan:
+        cons, _ = MORA_PHONEME_MAP[str(item["mora"])]
+        if item["is_ku_boundary"] and cons is None:
+            sep_frames = max(8, int(round(COMPETITIVE_BARE_VOWEL_KU_SEP_SEC * VOICEVOX_SING_FPS)))
+            notes.append({"key": None, "frame_length": sep_frames, "lyric": ""})
+            pause_secs.append(round(sep_frames / VOICEVOX_SING_FPS, 4))
+
+        pk = str(item["pitch_kind"])
+        if pk == "song_head":
+            key = song_head_key
+        elif pk == "link_head":
+            key = link_head_key
+        else:
+            key = high_key
+        notes.append(
+            {
+                "key": key,
+                "frame_length": sec_to_sing_frames(float(item["dur"])),
+                "lyric": str(item["mora"]),
+            }
+        )
 
     notes.append({"key": None, "frame_length": sec_to_sing_frames(COMPETITIVE_TAIL_SILENCE_SEC), "lyric": ""})
-    note_meta.append({"role": "tail_sil"})
-    return {"notes": notes}, note_meta, expected_moras_all, sing_moras_all, pause_secs
+    return {"notes": notes}, plan, expected_moras_all, sing_moras_all, pause_secs, eff_high_midi
+
+
+def map_exact_phoneme_spans(
+    fq: dict[str, Any],
+    mora_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """fq['phonemes'] へ各モーラの子音・母音フレーム区間を 0 フレーム誤差で厳密対応づける。"""
+    raw_ph = fq.get("phonemes", [])
+    non_pau: list[tuple[int, int, str]] = []
+    cur = 0
+    for p in raw_ph:
+        fl = int(p["frame_length"])
+        ph = str(p["phoneme"])
+        if ph != "pau":
+            non_pau.append((cur, cur + fl, ph))
+        cur += fl
+
+    mapped: list[dict[str, Any]] = []
+    pi = 0
+    for item in mora_items:
+        cons, vow = MORA_PHONEME_MAP[str(item["mora"])]
+        cons_span = None
+        if cons is not None:
+            if pi >= len(non_pau) or non_pau[pi][2] != cons:
+                raise RuntimeError(
+                    f"音素フレーム同期不一致(子音): expected={cons!r}, "
+                    f"actual={non_pau[pi] if pi < len(non_pau) else 'EOF'}"
+                )
+            cons_span = (non_pau[pi][0], non_pau[pi][1], cons)
+            pi += 1
+        if pi >= len(non_pau) or non_pau[pi][2] != vow:
+            raise RuntimeError(
+                f"音素フレーム同期不一致(母音): expected={vow!r}, "
+                f"actual={non_pau[pi] if pi < len(non_pau) else 'EOF'}"
+            )
+        vow_span = (non_pau[pi][0], non_pau[pi][1], vow)
+        pi += 1
+        mora_start = cons_span[0] if cons_span is not None else vow_span[0]
+        mora_end = vow_span[1]
+        mapped.append(
+            {
+                **item,
+                "cons_span": cons_span,
+                "vow_span": vow_span,
+                "start": mora_start,
+                "end": mora_end,
+            }
+        )
+    if pi != len(non_pau):
+        raise RuntimeError(f"未消費音素が残存しました: {pi} vs {len(non_pau)}")
+    return mapped
 
 
 def refine_competitive_frame_query(
     fq: dict[str, Any],
-    notes: list[dict[str, Any]],
-    note_meta: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """93.75fps の f0・volume を精密整形：長余韻のビブラート抑制と自然な息のフェード減衰。"""
-    f0 = [float(x) for x in fq["f0"]]
+    plan: list[dict[str, Any]],
+    high_midi: float,
+    clip_id: str,
+) -> tuple[dict[str, Any], float, float]:
+    """
+    93.75fps の f0・volume を音素フレーム厳密同期で精密整形する:
+    - 全フレーム連続 F0 維持（歌頭 -2.8半音 / 連結句頭 -1.6半音 → 1本の一定高音一直線）
+    - 歌謡ビブラート完全除去＋超低速非周期揺らぎ（±0.09半音）＋短モーラ微細プロソディ温存
+    - ボリューム整形は母音フレームのみに限定し、子音閉鎖フレーム（ts/k/t/z等）を完全保護
+    - 末尾母音はボコーダのスイートスポットを維持し、最終にんじん型減衰＋息圧LPFは PCM 側で実行
+    """
+    orig_f0 = [float(x) for x in fq["f0"]]
     vol = [float(x) for x in fq["volume"]]
-    n_frames = len(f0)
+    n_frames = len(orig_f0)
 
-    total_note_frames = sum(int(n["frame_length"]) for n in notes)
-    scale = n_frames / float(total_note_frames) if total_note_frames > 0 else 1.0
+    high_hz = midi_to_hz(high_midi)
+    song_head_hz = midi_to_hz(high_midi - COMPETITIVE_SONG_HEAD_DROP_ST)
+    link_head_hz = midi_to_hz(high_midi - COMPETITIVE_LINK_HEAD_DROP_ST)
 
-    cursor = 0
-    for note, meta in zip(notes, note_meta):
-        fl = int(round(int(note["frame_length"]) * scale))
-        start = min(cursor, n_frames)
-        end = min(cursor + fl, n_frames)
-        cursor += fl
-        role = str(meta["role"])
-        span = end - start
-        if span <= 4:
+    mapped = map_exact_phoneme_spans(fq, plan)
+    new_f0 = [high_hz] * n_frames
+    if mapped:
+        first_hz = song_head_hz if mapped[0]["pitch_kind"] == "song_head" else high_hz
+        for i in range(0, int(mapped[0]["start"])):
+            new_f0[i] = first_hz
+
+    phase_seed = (sum(ord(c) for c in clip_id) * 0.73) % (2.0 * math.pi)
+
+    for idx_m, mp in enumerate(mapped):
+        vs, ve, _ = mp["vow_span"]
+        cs = mp["cons_span"]
+        role = str(mp["role"])
+        pk = str(mp["pitch_kind"])
+        vspan = max(1, ve - vs)
+
+        v_voiced = [orig_f0[i] for i in range(vs, ve) if orig_f0[i] > 1.0]
+        med_orig = sorted(v_voiced)[len(v_voiced) // 2] if v_voiced else 0.0
+        is_short = (vspan / VOICEVOX_SING_FPS) < 0.35
+
+        prev_was_low = (
+            idx_m > 0
+            and mapped[idx_m - 1]["pitch_kind"] != "high"
+            and mapped[idx_m - 1]["ku_idx"] == mp["ku_idx"]
+        )
+        prev_low_hz = (
+            song_head_hz
+            if (idx_m > 0 and mapped[idx_m - 1]["pitch_kind"] == "song_head")
+            else link_head_hz
+        )
+
+        def target_hz_at(frame_i: int) -> float:
+            t_sec = frame_i / VOICEVOX_SING_FPS
+            drift_st = (
+                0.055 * math.sin(2.0 * math.pi * 0.75 * t_sec + phase_seed)
+                + 0.035 * math.sin(2.0 * math.pi * 1.31 * t_sec + phase_seed * 1.7)
+            )
+            drift_mul = 2.0 ** (drift_st / 12.0)
+
+            if pk != "high":
+                low_base = song_head_hz if pk == "song_head" else link_head_hz
+                glide_sec = 0.040 if mp["next_is_stretch"] else 0.048
+                glide_f = min(max(3, int(round(glide_sec * VOICEVOX_SING_FPS))), max(1, vspan // 2))
+                glide_start = ve - glide_f
+                if frame_i < glide_start:
+                    u = (frame_i - vs) / max(1.0, float(glide_start - vs))
+                    base = low_base * (2.0 ** ((-0.15 + 0.25 * u) / 12.0))
+                else:
+                    u = (frame_i - glide_start) / max(1.0, float(ve - glide_start))
+                    ease = 0.5 - 0.5 * math.cos(math.pi * u)
+                    end_hz = low_base * ((high_hz / low_base) ** 0.82)
+                    base = low_base * ((end_hz / low_base) ** ease)
+                return base * drift_mul
+
+            base = high_hz
+            if prev_was_low:
+                entry_f = min(max(2, int(round(0.028 * VOICEVOX_SING_FPS))), max(1, vspan // 3))
+                if frame_i < vs + entry_f:
+                    u = (frame_i - vs) / float(entry_f)
+                    ease = 0.5 - 0.5 * math.cos(math.pi * u)
+                    start_hz = prev_low_hz * ((high_hz / prev_low_hz) ** 0.82)
+                    base = start_hz * ((high_hz / start_hz) ** ease)
+
+            if is_short and med_orig > 1.0 and orig_f0[frame_i] > 1.0:
+                dev_st = 12.0 * math.log2(orig_f0[frame_i] / med_orig)
+                dev_st = max(-0.14, min(0.14, dev_st * 0.28))
+                base *= 2.0 ** (dev_st / 12.0)
+
+            if role in ("shimo_yoin", "shimo_yoin_n", "kami_tail", "kami_tail_n"):
+                rel_start = vs + int(vspan * 0.72)
+                if frame_i >= rel_start:
+                    u = (frame_i - rel_start) / max(1.0, float(ve - rel_start))
+                    base *= 2.0 ** ((-0.11 * (u ** 1.5)) / 12.0)
+
+            return base * drift_mul
+
+        if cs is not None:
+            c_s, c_e, _ = cs
+            if pk != "high" and idx_m > 0:
+                c_target = song_head_hz if pk == "song_head" else link_head_hz
+                for i in range(c_s, c_e):
+                    u = (i - c_s) / max(1.0, float(c_e - c_s))
+                    new_f0[i] = high_hz * ((c_target / high_hz) ** u)
+            else:
+                c_hz = target_hz_at(vs)
+                for i in range(c_s, c_e):
+                    new_f0[i] = c_hz
+
+        for i in range(vs, ve):
+            new_f0[i] = target_hz_at(i)
+
+        # 裸母音句境界の pau 区間は必ず無声 (f0=0.0, vol=0.0) を維持する
+        # （有声F0を上書きすると frame_synthesis が偽子音 g/k/h/d を捏造するため）
+        if idx_m > 0 and int(mp["start"]) > int(mapped[idx_m - 1]["end"]):
+            gap_s = int(mapped[idx_m - 1]["end"])
+            gap_e = int(mp["start"])
+            for i in range(gap_s, gap_e):
+                new_f0[i] = 0.0
+                vol[i] = 0.0
+
+    if mapped:
+        last_hz = new_f0[int(mapped[-1]["end"]) - 1]
+        for i in range(int(mapped[-1]["end"]), n_frames):
+            new_f0[i] = last_hz
+
+    # 母音フレーム限定のボリューム整形（子音閉鎖フレームは一切上書きしない）
+    tail_vow_s = 0
+    tail_vow_e = n_frames
+    for mp in mapped:
+        vs, ve, _ = mp["vow_span"]
+        vspan = ve - vs
+        role = str(mp["role"])
+        if vspan <= 4:
             continue
 
-        if role in (
-            "shimo_yoin",
-            "shimo_yoin_vowel",
-            "shimo_yoin_n",
-            "kami_tail",
-            "kami_tail_vowel",
-            "kami_tail_n",
-        ):
-            target_hz = 440.0 * (2.0 ** ((int(meta["key"]) - 69) / 12.0))
-            attack_end = start + max(4, int(span * 0.14))
-            for idx in range(attack_end, end):
-                if f0[idx] > 1.0:
-                    t = (idx - attack_end) / max(1.0, float(end - attack_end - 1))
-                    sag = 2.0 ** (-0.18 * (t ** 2) / 12.0)
-                    f0[idx] = 0.25 * f0[idx] + 0.75 * (target_hz * sag)
-
-        if role == "shimo_yoin":
-            hold_end = start + int(span * 0.54)
-            for idx in range(hold_end, end):
-                t = (idx - hold_end) / max(1.0, float(end - hold_end - 1))
-                gain = 0.18 + 0.82 * 0.5 * (1.0 + math.cos(math.pi * t))
-                vol[idx] *= gain
-        elif role == "shimo_yoin_vowel":
-            hold_end = start + int(span * 0.65)
-            for idx in range(hold_end, end):
-                t = (idx - hold_end) / max(1.0, float(end - hold_end - 1))
-                gain = 0.74 + 0.26 * 0.5 * (1.0 + math.cos(math.pi * t))
-                vol[idx] *= gain
-        elif role == "shimo_yoin_n":
-            for idx in range(start, end):
-                t = (idx - start) / max(1.0, float(end - start - 1))
-                gain = 0.16 + 0.68 * 0.5 * (1.0 + math.cos(math.pi * t))
-                vol[idx] *= gain
+        if role in ("ku1_long", "ku2_short", "ku2_long", "ku3_pre", "ku4_mid", "ku4_long", "ku5_pre"):
+            mid_s = vs + int(vspan * 0.16)
+            mid_e = ve - min(4, int(vspan * 0.12))
+            if mid_e > mid_s + 2:
+                vals = [vol[i] for i in range(mid_s, mid_e) if vol[i] > 0.005]
+                if vals:
+                    ref_v = sorted(vals)[len(vals) // 2]
+                    for i in range(mid_s, mid_e):
+                        vol[i] = 0.15 * vol[i] + 0.85 * ref_v
+            roll = min(3, max(2, vspan // 10))
+            for k in range(roll):
+                idx_f = ve - roll + k
+                t = (k + 1) / float(roll + 1)
+                vol[idx_f] *= 1.0 - 0.35 * t
         elif role in ("kami_tail", "kami_tail_n"):
-            hold_end = start + int(span * 0.48)
-            for idx in range(hold_end, end):
-                t = (idx - hold_end) / max(1.0, float(end - hold_end - 1))
-                gain = 0.26 + 0.74 * 0.5 * (1.0 + math.cos(math.pi * t))
-                vol[idx] *= gain
+            tail_vow_s, tail_vow_e = vs, ve
+            hold_end = vs + int(vspan * 0.25)
+            vals = [vol[i] for i in range(vs + 2, min(ve, hold_end + 6)) if vol[i] > 0.005]
+            ref_v = sorted(vals)[len(vals) // 2] if vals else 0.08
+            for i in range(vs + 2, ve):
+                if i < hold_end:
+                    vol[i] = 0.20 * vol[i] + 0.80 * ref_v
+                else:
+                    t = (i - hold_end) / max(1.0, float(ve - hold_end - 1))
+                    vol[i] = ref_v * (1.0 - 0.40 * t)
+        elif role in ("shimo_yoin", "shimo_yoin_n"):
+            tail_vow_s, tail_vow_e = vs, ve
+            onset_end = vs + min(12, int(vspan * 0.06))
+            vals = [vol[i] for i in range(vs + 2, min(ve, onset_end + 10)) if vol[i] > 0.005]
+            ref_v = sorted(vals)[len(vals) // 2] if vals else 0.08
+            for i in range(onset_end, ve):
+                t = (i - onset_end) / max(1.0, float(ve - onset_end - 1))
+                vol[i] = ref_v * (1.0 - 0.48 * t)
+
+        cs = mp["cons_span"]
+        if cs is not None and cs[2] in ("z", "j"):
+            c_s, c_e, _ = cs
+            c_mean = sum(vol[c_s:c_e]) / max(1, c_e - c_s)
+            if 0.003 < c_mean < 0.030:
+                for i in range(c_s, c_e):
+                    vol[i] = min(0.038, vol[i] * 1.45)
 
     refined = dict(fq)
-    refined["f0"] = f0
+    refined["f0"] = new_f0
     refined["volume"] = vol
     refined["volumeScale"] = DEFAULT_VOLUME_SCALE
     refined["outputSamplingRate"] = OUTPUT_SAMPLING_RATE
     refined["outputStereo"] = False
-    return refined
+    return refined, tail_vow_s / VOICEVOX_SING_FPS, tail_vow_e / VOICEVOX_SING_FPS
+
+
+def apply_pcm_carrot_with_breath_lpf(
+    wav_bytes: bytes,
+    tail_start_sec: float,
+    tail_end_sec: float,
+    is_shimo: bool,
+) -> bytes:
+    """24kHz PCM 領域でにんじん型フェードアウト＋息圧減衰2次LPFを適用する。"""
+    with tempfile.TemporaryDirectory() as td:
+        in_wav = Path(td) / "raw.wav"
+        out_wav = Path(td) / "shaped.wav"
+        in_wav.write_bytes(wav_bytes)
+        with wave.open(str(in_wav), "rb") as wf:
+            sr = wf.getframerate()
+            sampwidth = wf.getsampwidth()
+            nch = wf.getnchannels()
+            if sampwidth != 2 or nch != 1:
+                raise RuntimeError(f"想定外WAV形式: sampwidth={sampwidth}, channels={nch}")
+            raw = wf.readframes(wf.getnframes())
+
+        arr = array.array("h")
+        arr.frombytes(raw)
+        samples = [x / 32768.0 for x in arr]
+        n = len(samples)
+        s_idx = max(0, min(n, int(round(tail_start_sec * sr))))
+        e_idx = max(s_idx + 1, min(n, int(round(tail_end_sec * sr))))
+
+        if is_shimo:
+            onset = min(e_idx - 1, s_idx + int(round(0.14 * sr)))
+            exp_pow = 1.32
+            fc_start = 9500.0
+            fc_end = 2000.0
+        else:
+            onset = min(e_idx - 1, s_idx + int(round((tail_end_sec - tail_start_sec) * 0.24 * sr)))
+            exp_pow = 1.25
+            fc_start = 10000.0
+            fc_end = 2600.0
+
+        span = max(1, e_idx - onset)
+        y1 = samples[onset - 1] if onset > 0 else 0.0
+        y2 = y1
+        two_pi_over_sr = 2.0 * math.pi / float(sr)
+
+        for i in range(onset, n):
+            if i < e_idx:
+                t = (i - onset) / float(span)
+                fc = fc_start * ((fc_end / fc_start) ** (t ** 1.1))
+                alpha = 1.0 - math.exp(-two_pi_over_sr * fc)
+                x = samples[i]
+                y1 += alpha * (x - y1)
+                y2 += alpha * (y1 - y2)
+                wet = min(1.0, t / 0.15)
+                filtered = x * (1.0 - wet) + y2 * wet
+                gain = ((1.0 - t) ** exp_pow) * (0.5 + 0.5 * math.cos(math.pi * 0.5 * (t ** 2)))
+                samples[i] = filtered * gain
+            else:
+                samples[i] = 0.0
+
+        out_arr = array.array("h", (max(-32768, min(32767, int(round(s * 32767.0)))) for s in samples))
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(out_arr.tobytes())
+        return out_wav.read_bytes()
 
 
 def build_competitive_query(
     client: VoicevoxClient,
     spec: ClipSpec,
-    root_midi: int,
+    high_midi: float,
     teacher_speaker_id: int,
     clip_override: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """競技リズム（VOICEVOX ハミング）用 FrameAudioQuery と音素・モーラ監査情報を構築する。"""
-    score, note_meta, expected_moras, sing_moras, pause_secs = build_competitive_score(
-        spec, root_midi, clip_override=clip_override
+) -> tuple[dict[str, Any], dict[str, Any], float, float]:
+    """競技リズム（公式5・3・1・6方式 2音一直線朗詠）用 FrameAudioQuery と監査情報を構築する。"""
+    score, plan, expected_moras, sing_moras, pause_secs, eff_high_midi = build_competitive_score(
+        spec, high_midi, clip_override=clip_override
     )
     clip_status, clip_diffs = compare_moras(expected_moras, sing_moras)
     if clip_status == "mismatch":
@@ -1063,7 +1419,6 @@ def build_competitive_query(
         )
 
     fq = client.sing_frame_audio_query(score, teacher_speaker_id)
-    fq = refine_competitive_frame_query(fq, score["notes"], note_meta)
 
     actual_phonemes = [
         str(p["phoneme"]) for p in fq.get("phonemes", []) if str(p.get("phoneme", "")) != "pau"
@@ -1074,6 +1429,10 @@ def build_competitive_query(
             f"[competitive:{spec.clip_id}] 音素列不一致: "
             f"expected={expected_phonemes}, actual={actual_phonemes}"
         )
+
+    fq, tail_start_sec, tail_end_sec = refine_competitive_frame_query(
+        fq, plan, eff_high_midi, spec.clip_id
+    )
 
     ku_statuses: list[str] = []
     strategies: list[str] = []
@@ -1095,13 +1454,13 @@ def build_competitive_query(
         "mora_match_status": clip_status,
         "mora_diffs": clip_diffs,
         "phoneme_count": len(actual_phonemes),
-        "root_midi": int((clip_override or {}).get("root_midi", root_midi)),
+        "high_midi": eff_high_midi,
         "pause_mora_lengths_query_sec": pause_secs,
         "pause_mora_lengths_effective_sec": pause_secs,
         "pre_phoneme_effective_sec": COMPETITIVE_LEAD_SILENCE_SEC,
         "post_phoneme_effective_sec": COMPETITIVE_TAIL_SILENCE_SEC,
     }
-    return fq, mora_info
+    return fq, mora_info, tail_start_sec, tail_end_sec
 
 
 def compute_active_speech_gain_db(wav_path: Path) -> tuple[float, float]:
@@ -1539,20 +1898,30 @@ def summarize_all(
             "opus_sample_rate": OPUS_SAMPLE_RATE,
         },
         "competitive_prosody_params": {
+            "method": "official_5316_2tone_straight_lpf_v2",
             "teacher_speaker_id": COMPETITIVE_TEACHER_SPEAKER_ID,
             "teacher_credit": COMPETITIVE_TEACHER_CREDIT,
             "sing_fps": VOICEVOX_SING_FPS,
-            "scale_intervals_semitones": list(COMPETITIVE_SCALE_INTERVALS),
-            "root_midi_by_voice": {
-                v: int(VOICE_PROFILES[v]["competitive_root_midi"]) for v in VOICE_ORDER
+            "high_midi_by_voice": {
+                v: float(VOICE_PROFILES[v]["competitive_high_midi"]) for v in VOICE_ORDER
             },
-            "normal_mora_sec": COMPETITIVE_NORMAL_MORA_SEC,
-            "jiamari_mora_sec": COMPETITIVE_JIAMARI_MORA_SEC,
-            "kimariji_head_sec": COMPETITIVE_KIMARIJI_HEAD_SEC,
+            "song_head_drop_st": COMPETITIVE_SONG_HEAD_DROP_ST,
+            "link_head_drop_st": COMPETITIVE_LINK_HEAD_DROP_ST,
+            "kami_normal_mora_sec": COMPETITIVE_KAMI_NORMAL_MORA_SEC,
+            "shimo_normal_mora_sec": COMPETITIVE_SHIMO_NORMAL_MORA_SEC,
+            "ku1_long_sec": COMPETITIVE_KU1_LONG_SEC,
+            "ku2_short_sec": COMPETITIVE_KU2_SHORT_SEC,
+            "ku2_oyama_long_sec": COMPETITIVE_KU2_OYAMA_LONG_SEC,
+            "ku3_pre_short_sec": COMPETITIVE_KU3_PRE_SHORT_SEC,
             "ku3_tail_sec": COMPETITIVE_KU3_TAIL_SEC,
+            "ku4_mid_short_sec": COMPETITIVE_KU4_MID_SHORT_SEC,
+            "ku4_long_sec": COMPETITIVE_KU4_LONG_SEC,
+            "ku5_pre_short_sec": COMPETITIVE_KU5_PRE_SHORT_SEC,
             "shimo_yoin_sec": COMPETITIVE_SHIMO_YOIN_SEC,
-            "shimo_yoin_n_vowel_sec": COMPETITIVE_SHIMO_YOIN_N_VOWEL_SEC,
-            "shimo_yoin_n_close_sec": COMPETITIVE_SHIMO_YOIN_N_CLOSE_SEC,
+            "oyama_poem_count": len(OYAMA_POEM_IDS),
+            "ku3_last2_count": len(KU3_STRETCH_BEFORE_LAST2_ALL_IDS),
+            "ku5_last3_count": len(KU5_STRETCH_BEFORE_LAST3_IDS),
+            "ku4_mid_table_count": len(KU4_MID_STRETCH_MORA_IDX),
             "opus_bitrate": cfg.opus_bitrate,
             "opus_sample_rate": OPUS_SAMPLE_RATE,
         },
@@ -1692,11 +2061,13 @@ def main() -> int:
             metrics = inspect_ogg_file(out_root / subdir / s.filename, style=st, part=s.part)
             mora_cnt = sum(len(hiragana_to_expected_moras(ku)) for ku in s.tts_reading)
             if st == "competitive":
-                pause_total = (
-                    (COMPETITIVE_PAUSE_KU1_TO_KU2_SEC + COMPETITIVE_PAUSE_KU2_TO_KU3_SEC)
-                    if s.part == "kami"
-                    else COMPETITIVE_PAUSE_SHIMO_SEC
+                plan_v, _, _ = build_competitive_mora_plan(s)
+                bare_sep_cnt = sum(
+                    1
+                    for item in plan_v
+                    if item["is_ku_boundary"] and MORA_PHONEME_MAP[str(item["mora"])][0] is None
                 )
+                pause_total = bare_sep_cnt * COMPETITIVE_BARE_VOWEL_KU_SEP_SEC
                 non_speech = COMPETITIVE_LEAD_SILENCE_SEC + COMPETITIVE_TAIL_SILENCE_SEC + pause_total
             else:
                 pause_cnt = 2 if s.part == "kami" else 1
@@ -1823,7 +2194,7 @@ def main() -> int:
                 for v in selected_voices:
                     sid = int(voice_meta_map[v]["speaker_id"])
                     singer_id = int(voice_meta_map[v]["singer_id"])
-                    root_midi = int(VOICE_PROFILES[v]["competitive_root_midi"])
+                    high_midi = float(VOICE_PROFILES[v]["competitive_high_midi"])
                     template_query = client.audio_query_template(sid) if st == "polite" else None
                     subdir = subdir_for_voice_style(v, st)
                     voice_dir = out_root / subdir
@@ -1833,16 +2204,18 @@ def main() -> int:
                             f"{subdir}/{spec.clip_id}",
                             overrides.get(f"{v}/{spec.clip_id}", overrides.get(spec.clip_id)),
                         )
+                        tail_start_sec = 0.0
+                        tail_end_sec = 0.0
                         if st == "polite":
                             assert template_query is not None
                             query, mora_info = build_clip_query(
                                 client, template_query, spec, sid, cfg, clip_override=clip_ov
                             )
                         else:
-                            query, mora_info = build_competitive_query(
+                            query, mora_info, tail_start_sec, tail_end_sec = build_competitive_query(
                                 client,
                                 spec,
-                                root_midi,
+                                high_midi,
                                 COMPETITIVE_TEACHER_SPEAKER_ID,
                                 clip_override=clip_ov,
                             )
@@ -1877,7 +2250,10 @@ def main() -> int:
                             if st == "polite":
                                 wav_bytes = client.synthesis(query, sid)
                             else:
-                                wav_bytes = client.frame_synthesis(query, singer_id)
+                                raw_wav = client.frame_synthesis(query, singer_id)
+                                wav_bytes = apply_pcm_carrot_with_breath_lpf(
+                                    raw_wav, tail_start_sec, tail_end_sec, spec.part == "shimo"
+                                )
                             out_ogg = voice_dir / spec.filename
 
                             def _encode_and_inspect(

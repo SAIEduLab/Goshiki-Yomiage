@@ -5,7 +5,7 @@
 本アプリは、Windows 10 以上（Windows 10 / 11 等）環境において **VOICEVOX 実行環境・Windows 標準音声・追加ダウンロード・インストーラ・外部ネットワークのすべてが不要で、単体 `.exe` だけで高品位な短歌読み上げまで完結するポータブルアプリ**（Tauri v2 以上 + Rust + React + TypeScript + Vite）として設計する。
 
 - **完全アプリ内完結（ゼロ実行時外部依存）**:
-  - 開発ビルド時にローカル VOICEVOX から 2 話者（四国めたん・ずんだもん）×2 読み上げスタイル（丁寧読み［`speedScale = 0.70` ベース］・競技リズム［波音リツ教師ハミング合成、下の句約 2.0 秒余韻］）×全 100 首＋序歌（2 × 2 × 202＝**808 音声クリップ**）を事前合成・エンコードし、`src-tauri/src/audio_assets.rs` の `include_bytes!` でバイナリ内へ完全コンパイル埋め込みする。
+  - 開発ビルド時にローカル VOICEVOX から 2 話者（四国めたん・ずんだもん）×2 読み上げスタイル（丁寧読み［`speedScale = 0.70` ベース］・競技リズム［全日本かるた協会 A 級公認読手準拠の 2 段階一直線抑揚・公式 5・3・1・6 伸ばし・下の句約 2.4 秒のにんじん型余韻・波音リツ教師ハミング合成］）×全 100 首＋序歌（2 × 2 × 202＝**808 音声クリップ**）を事前合成・エンコードし、`src-tauri/src/audio_assets.rs` の `include_bytes!` でバイナリ内へ完全コンパイル埋め込みする。
   - フロントエンドビルド成果物 (`dist/`) と 100 首＋序歌の全データ（現代語訳 `modern_translation` 含む）もバイナリ内へ静的埋め込み。
   - 実行時の外部 HTTP 通信・外部 CDN・Google Fonts・外部プロセス起動は一切なし（`tauri.conf.json` の厳格 CSP `default-src 'self'; ... media-src 'self' blob:` で実行時にも遮断）。
 - **単体ポータブル `.exe`**:
@@ -172,7 +172,7 @@ stateDiagram-v2
        - `readingKami`（上の句再生）→ `pauseKamiToShimo`（`kamiToShimoPauseMs` 待機）→ `readingShimoFirst`（下の句 1 回目再生）→ `repeatShimo === true` なら `pauseShimoRepeat`（`repeatShimoPauseMs` 待機）→ `readingShimoSecond`（下の句 2 回目再生）→ `completed`（`autoAdvance === true` なら `nextCardPauseMs` 待機後に `ipc.nextCard()`）
      - **競技返し連読（`readingStyle === "competitive"` かつ `competitiveFlow === "kaeshi"`）**:
        - 序歌は上の句→下の句 2 回（余韻含む）→ `kaeshiPauseMs`（デフォルト 1000ms）の静寂間合いを経て 1 首目の上の句へ接続。
-       - 本試合中は前首の下の句（返し＋約 2.0 秒余韻）→ `kaeshiPauseMs`（`0..=5000ms`）の静寂間合い → 次首の上の句を連続読唱し、札取り待機後に次へ進む。
+       - 本試合中は前首の下の句（返し＋約 2.4 秒余韻）→ `kaeshiPauseMs`（`0..=5000ms`）の静寂間合い → 次首の上の句を連続読唱し、札取り待機後に次へ進む。
   4. **リソース解放**: クリップ切替・停止・リセット・コンポーネントアンマウント時に必ず `audio.pause()`、タイマー解除、`URL.revokeObjectURL(url)` を実行する。
   5. **試し聴き**: 現在選択中の話者 (`speech.voice`)・スタイル (`speech.readingStyle`) で序歌（`{ kind: "joka", voice: speech.voice, style: speech.readingStyle, part: "kami" }` 等）を現在の `playbackRate` / `volume` で再生して即座に確認可能。
 - **`off`（音声オフ・プロンプターモード）**:
