@@ -12,6 +12,7 @@
     "test": "vitest run --passWithNoTests=false",
     "test:watch": "vitest",
     "check:integrity": "node scripts/verify-repo-integrity.mjs",
+    "check:integrity:history": "node scripts/verify-repo-integrity.mjs --scan-git-history",
     "check:integrity:exe": "node scripts/verify-repo-integrity.mjs --verify-exe",
     "preview": "vite preview",
     "tauri": "tauri",

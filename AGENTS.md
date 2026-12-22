@@ -17,6 +17,7 @@
   - Rust 型・Lint・テスト: `Set-Location src-tauri; cargo check --all-targets; cargo clippy --all-targets -- -D warnings; cargo test`
   - 内蔵音声全数品質検証: `python scripts/bake-audio.py --verify-only`
   - 統合品質・契約整合・LLM不正防止・プライバシー監査: `npm.cmd run check:integrity`
+  - 統合監査（全 Git コミット履歴プライバシー含む）: `npm.cmd run check:integrity:history`
   - 単体ポータブル `.exe` ビルド: `npm.cmd run tauri:build:portable`（出力: `src-tauri/target/release/goshiki-hyakunin-isshu.exe` および自動コピー先 `release/五色百人一首_詠み人.exe`）
   - ポータブル `.exe` バイナリ検証: `npm.cmd run check:integrity:exe`
 
@@ -156,3 +157,31 @@
 6. **パブリック GitHub 公開・プライバシー保護**:
    - [ ] 全追跡ファイルおよび全 Git コミット履歴（`git log --all --format=fuller -p`）に OS ユーザー名・PC ホスト名・ローカル絶対パス（ドライブレター付き絶対パスやホームディレクトリ絶対パス）・個人メールアドレス（`@users.noreply.github.com` 以外）・シークレット類が **0 件** である
    - [ ] `.gitignore` に `.env`, `.env.*`, `*.log`, `release/`, `dist/`, `node_modules/`, `src-tauri/target/`, `src-tauri/gen/` が含まれ、ビルド生成物が未追跡である
+
+---
+
+## 7. 修正・機能追加の標準開発ルーティン（必須完遂フロー）
+
+今後すべての不具合修正・機能追加・リファクタリング・規約更新は、以下の 6 段階を省略せずに実行して完了とすること。
+
+1. **要件・設計の事前確認**:
+   - 曖昧な仕様・境界条件・デフォルト値・競合時挙動・CI 範囲がある場合は、実装に着手する前に日本語で簡潔にユーザーへ確認する。
+2. **契約駆動の実装と回帰テスト追加**:
+   - Rust (`src-tauri/src/domain/types.rs`) と TS (`src/contracts/types.ts`) の 1:1 同期を維持する。
+   - 不具合修正は根本原因を特定して再発防止策を実装し、回帰テスト（ユニットテスト＋UI／統合テスト）を必ず追加する。
+   - 厳格 lint（`src-tauri/Cargo.toml` / `src-tauri/clippy.toml` / `tsconfig*.json` / `eslint.config.js`）や `scripts/verify-repo-integrity.mjs` の緩和、および回避属性（`#[allow]` / `#[expect]` / `eslint-disable` / `@ts-ignore` / `.skip` 等）の混入は全面禁止。
+3. **ローカル全検証（エラー 0 件・警告 0 件）**:
+   - フロントエンド: `npx.cmd tsc --noEmit; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npx.cmd tsc -p tsconfig.node.json --noEmit; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd run lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm.cmd run build`
+   - 統合・履歴監査: `npm.cmd run check:integrity:history`
+   - 音声品質検証: `python scripts/bake-audio.py --verify-only`
+   - Rust: `Set-Location src-tauri; cargo fmt --all -- --check; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo check --all-targets --locked; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo clippy --all-targets --locked -- -D warnings; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cargo test --locked`
+4. **サブエージェントによる独立監査（必須ゲート）**:
+   - 実装担当とは独立した読み取り専用サブエージェントへ監査を依頼し、全差分・エッジケース・競合／多重実行・LLM ずる抜け穴・CI 整合性・プライバシー保護を確認させる。
+   - Critical / High / プライバシー違反 / 実害のある Medium 指摘はすべて修正し、再検証および再監査 **PASS** を取得してからコミットへ進む。
+5. **コミット・Push・GitHub Actions CI 全パス確認**:
+   - 未追跡の新規必要ファイル（ワークフロー・スクリプト・設定等）を含めて漏れなくステージングし、公開安全な Git Author（`@users.noreply.github.com`）でコミットする。
+   - push 前に `npm.cmd run check:integrity:history` で全履歴プライバシー 0 件を確認して `origin/main` へ push する。
+   - GitHub Actions（`.github/workflows/ci.yml`）の全ジョブ（`Frontend / Integrity / Audio Verify`・`Rust Lint / Tests / Portable EXE Build`）が全パスするまで完了を見届ける。失敗した場合は修正→再監査→再 push を行う。
+6. **単体ポータブル `.exe` のローカルコンパイル＆バイナリ検証**:
+   - CI 全パス後、アプリコード・設定・アセットに変更がある場合は必須で `npm.cmd run tauri:build:portable` および `npm.cmd run check:integrity:exe`（サイズ妥当性・`OpusHead=404`）を実行して完了報告する。
+   - ドキュメント追記のみでアプリ本体バイナリに差分がない場合は、CI 側のビルド＆バイナリ検証 PASS（および既存成果物の `npm.cmd run check:integrity:exe` 確認）をもってローカル再ビルドを省略可とする。
