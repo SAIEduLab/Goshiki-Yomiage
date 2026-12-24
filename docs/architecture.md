@@ -5,13 +5,13 @@
 本アプリは、Windows 10 以上（Windows 10 / 11 等）環境において **VOICEVOX 実行環境・Windows 標準音声・追加ダウンロード・インストーラ・外部ネットワークのすべてが不要で、単体 `.exe` だけで高品位な短歌読み上げまで完結するポータブルアプリ**（Tauri v2 以上 + Rust + React + TypeScript + Vite）として設計する。
 
 - **完全アプリ内完結（ゼロ実行時外部依存）**:
-  - 開発ビルド時にローカル VOICEVOX から 2 話者（四国めたん・ずんだもん）×2 読み上げスタイル（丁寧読み［`speedScale = 0.70` ベース］・競技リズム［全日本かるた協会 A 級公認読手準拠の 2 段階一直線抑揚・公式 5・3・1・6 伸ばし・下の句約 2.4 秒のにんじん型余韻・波音リツ教師ハミング合成］）×全 100 首＋序歌（2 × 2 × 202＝**808 音声クリップ**）を事前合成・エンコードし、`src-tauri/src/audio_assets.rs` の `include_bytes!` でバイナリ内へ完全コンパイル埋め込みする。
+  - 開発ビルド時にローカル VOICEVOX から 3 話者（四国めたん・ずんだもん・波音リツ）×2 読み上げスタイル（丁寧読み［`speedScale = 0.70` ベース］・競技リズム［全日本かるた協会 A 級公認読手準拠の 2 段階一直線抑揚・公式 5・3・1・6 伸ばし・下の句約 2.4 秒のにんじん型余韻・波音リツ歌唱専用／教師ハミング合成］）×全 100 首＋序歌（3 × 2 × 202＝**1,212 音声クリップ**）を事前合成・エンコードし、`src-tauri/src/audio_assets.rs` の `include_bytes!` でバイナリ内へ完全コンパイル埋め込みする。
   - フロントエンドビルド成果物 (`dist/`) と 100 首＋序歌の全データ（現代語訳 `modern_translation` 含む）もバイナリ内へ静的埋め込み。
   - 実行時の外部 HTTP 通信・外部 CDN・Google Fonts・外部プロセス起動は一切なし（`tauri.conf.json` の厳格 CSP `default-src 'self'; ... media-src 'self' blob:` で実行時にも遮断）。
 - **単体ポータブル `.exe`**:
   - `npm.cmd run tauri:build:portable`（`tauri build --no-bundle && npm.cmd run copy:portable`）を実行し、`src-tauri/target/release/goshiki-hyakunin-isshu.exe` をビルドのうえ、MSVC リンカの非 ASCII リスクを避けつつプロジェクト直下の `release/五色百人一首_詠み人.exe` へ自動コピーする（`release/` は `.gitignore` 除外）。Tauri v2 は `WebView2LoaderStatic` を静的リンクするため、Windows 標準の Edge WebView2 ランタイムのみで単独実行できる。
 - **責務分離**:
-  - **Rust バックエンド**: 100 首＋序歌データ（現代語訳含む）・808 埋め込み音声バイナリ供給・複数色フィルタ・独立確率抽選＋既読本札対応のお手つき札（空札）管理・動的決まり字計算・履歴・セッション状態管理・設定バリデーション（純粋・同期・`unsafe` ゼロ・外部 HTTP/音声クレートゼロ）。
+  - **Rust バックエンド**: 100 首＋序歌データ（現代語訳含む）・1,212 埋め込み音声バイナリ供給・複数色フィルタ・独立確率抽選＋既読本札対応のお手つき札（空札）管理・動的決まり字計算・履歴・セッション状態管理・設定バリデーション（純粋・同期・`unsafe` ゼロ・外部 HTTP/音声クレートゼロ）。
   - **React + TypeScript フロントエンド**: 和モダン UI 描画（現代語訳表示トグル含む）、および WebView2 `HTMLAudioElement`（`preservesPitch = true` + `playbackRate` 0.60x〜1.80x リアルタイム速度調整）による内蔵音声再生シーケンサ（丁寧読み／競技リズム［1首完結・返し連読］・一時停止・再開・即時停止）。
 
 ```mermaid
@@ -20,7 +20,7 @@ flowchart TD
     UI --> AUDIO["WebView2 HTMLAudioElement\n(preservesPitch=true, 0.60x-1.80x)"]
     IPC -->|"Tauri invoke / ArrayBuffer"| CMD["Tauri Command Layer\n(src-tauri/src/lib.rs)"]
     CMD --> DOMAIN["Pure Domain Layer\n(src-tauri/src/domain/)"]
-    CMD --> ASSETS["Embedded Audio Assets\n(src-tauri/src/audio_assets.rs)\ninclude_bytes! x 808 (2 voices x 2 styles)"]
+    CMD --> ASSETS["Embedded Audio Assets\n(src-tauri/src/audio_assets.rs)\ninclude_bytes! x 1212 (3 voices x 2 styles)"]
     DOMAIN --> DATA["Static 100 Poems + Joka\n(src-tauri/src/data/)"]
     ASSETS -->|"get_audio_clip -> Raw bytes"| AUDIO
 ```
@@ -40,12 +40,14 @@ flowchart TD
 
 ### 2.2 埋め込み音声アセット契約（`src-tauri/src/audio_assets.rs` — `audio-baker` 所有）
 
-- 音声ファイル格納先: `src-tauri/assets/audio/{metan,zundamon,metan_competitive,zundamon_competitive}/`
+- 音声ファイル格納先: `src-tauri/assets/audio/{metan,zundamon,ritsu,metan_competitive,zundamon_competitive,ritsu_competitive}/`
   - `metan/`（丁寧読み: 四国めたん ノーマル `speaker_id = 2`）: `001_kami.ogg`〜`100_kami.ogg`, `001_shimo.ogg`〜`100_shimo.ogg`, `joka_kami.ogg`, `joka_shimo.ogg`（計 202 本）
   - `zundamon/`（丁寧読み: ずんだもん ノーマル `speaker_id = 3`）: 同一構成（計 202 本）
+  - `ritsu/`（丁寧読み: 波音リツ ノーマル `speaker_id = 9`）: 同一構成（計 202 本）
   - `metan_competitive/`（競技リズム: 波音リツ `6000` 教師＋四国めたん ハミング `3002`）: 同一構成（計 202 本）
   - `zundamon_competitive/`（競技リズム: 波音リツ `6000` 教師＋ずんだもん ハミング `3003`）: 同一構成（計 202 本）
-  - 合計 **808 クリップ**すべてを `include_bytes!` でコンパイル時埋め込み（1 ファイルでも欠損すればビルドエラー）。
+  - `ritsu_competitive/`（競技リズム: 波音リツ `6000` 教師＋波音リツ 歌唱専用 `6000`）: 同一構成（計 202 本）
+  - 合計 **1,212 クリップ**すべてを `include_bytes!` でコンパイル時埋め込み（1 ファイルでも欠損すればビルドエラー）。
 - 公開 API 契約（`src-tauri/src/audio_assets.rs`）:
   ```rust
   use crate::domain::types::{
@@ -55,11 +57,11 @@ flowchart TD
 
   pub const EXPECTED_CLIP_COUNT_PER_VOICE_STYLE: u32 = 202;
   pub const EXPECTED_CLIP_COUNT_PER_VOICE: u32 = 404;
-  pub const EXPECTED_TOTAL_CLIP_COUNT: u32 = 808;
+  pub const EXPECTED_TOTAL_CLIP_COUNT: u32 = 1212;
   pub const EMBEDDED_COMBINED_CREDIT_TEXT: &str =
       "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ";
 
-  /// 内蔵2話者×2スタイルのプロファイル・統合クレジット・MIME・総数を返す
+  /// 内蔵3話者×2スタイルのプロファイル・統合クレジット・MIME・総数を返す
   pub fn audio_meta() -> EmbeddedAudioMeta { ... }
 
   /// 指定された話者 (`EmbeddedVoiceId`)・スタイル (`ReadingStyle`) と歌(1..=100)または序歌の上の句／下の句バイト列を返す
@@ -161,7 +163,7 @@ stateDiagram-v2
 
 ### 5.1 音声モード（`SpeechBackendKind`: `embedded` | `off`）
 
-- **`embedded`（デフォルト・内蔵 VOICEVOX 音声オン／話者: `settings.speech.voice` [`metan` | `zundamon`]、スタイル: `settings.speech.readingStyle` [`polite` | `competitive`]）**:
+- **`embedded`（デフォルト・内蔵 VOICEVOX 音声オン／話者: `settings.speech.voice` [`metan` | `zundamon` | `ritsu`]、スタイル: `settings.speech.readingStyle` [`polite` | `competitive`]）**:
   1. `ipc.getAudioClip({ kind: "poem", voice: speech.voice, style: speech.readingStyle, poemId, part: "kami" })`（または `joka`）で `ArrayBuffer` を取得し、`new Blob([buf], { type: audioMeta.mimeType })` → `URL.createObjectURL(blob)` でローカル `blob:` URL を生成する。
   2. `HTMLAudioElement` へ以下を設定して再生する：
      - **`audio.preservesPitch = true`**（声の高さ・ピッチを維持したまま速度変更！）

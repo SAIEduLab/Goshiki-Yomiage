@@ -1,7 +1,7 @@
-//! コンパイル時埋め込み VOICEVOX 短歌音声アセット（2話者 × 2スタイル × 全100首＋序歌＝計808クリップ）
+//! コンパイル時埋め込み VOICEVOX 短歌音声アセット（3話者 × 2スタイル × 全100首＋序歌＝計1212クリップ）
 //!
-//! 本モジュールは `scripts/bake-audio.py` で事前合成・正規化・検証した全808本の
-//! OGG Opus 音声ファイル（`src-tauri/assets/audio/{metan,zundamon,metan_competitive,zundamon_competitive}/`）を
+//! 本モジュールは `scripts/bake-audio.py` で事前合成・正規化・検証した全1212本の
+//! OGG Opus 音声ファイル（`src-tauri/assets/audio/{metan,zundamon,ritsu,metan_competitive,zundamon_competitive,ritsu_competitive}/`）を
 //! `include_bytes!` により単体 `.exe` バイナリへコンパイル時完全埋め込みする。
 //! 1ファイルでも欠損している場合はコンパイルエラーとなる。
 
@@ -16,10 +16,10 @@ pub const EXPECTED_CLIP_COUNT_PER_VOICE_STYLE: u32 = 202;
 /// 1話者あたりの埋め込み音声クリップ総数（2スタイル × 202 = 404）
 pub const EXPECTED_CLIP_COUNT_PER_VOICE: u32 = 404;
 
-/// 全話者・全スタイル合計の埋め込み音声クリップ総数（2話者 × 2スタイル × 202 = 808）
-pub const EXPECTED_TOTAL_CLIP_COUNT: u32 = 808;
+/// 全話者・全スタイル合計の埋め込み音声クリップ総数（3話者 × 2スタイル × 202 = 1212）
+pub const EXPECTED_TOTAL_CLIP_COUNT: u32 = 1212;
 
-/// 共通 MIME タイプ・合算クレジット表記（競技リズムのハミング教師モデル波音リツを含む）
+/// 共通 MIME タイプ・合算クレジット表記（四国めたん・ずんだもん・波音リツ）
 pub const EMBEDDED_MIME_TYPE: &str = "audio/ogg";
 pub const EMBEDDED_COMBINED_CREDIT_TEXT: &str =
     "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ";
@@ -256,16 +256,24 @@ static ZUNDAMON_POLITE_BANK: VoiceBank = embed_voice_bank!("zundamon");
 /// ずんだもん（競技リズム）202クリップ
 static ZUNDAMON_COMPETITIVE_BANK: VoiceBank = embed_voice_bank!("zundamon_competitive");
 
+/// 波音リツ（丁寧読み）202クリップ
+static RITSU_POLITE_BANK: VoiceBank = embed_voice_bank!("ritsu");
+
+/// 波音リツ（競技リズム・歌唱専用モデル）202クリップ
+static RITSU_COMPETITIVE_BANK: VoiceBank = embed_voice_bank!("ritsu_competitive");
+
 const fn bank_for_voice_style(voice: EmbeddedVoiceId, style: ReadingStyle) -> &'static VoiceBank {
     match (voice, style) {
         (EmbeddedVoiceId::Metan, ReadingStyle::Polite) => &METAN_POLITE_BANK,
         (EmbeddedVoiceId::Metan, ReadingStyle::Competitive) => &METAN_COMPETITIVE_BANK,
         (EmbeddedVoiceId::Zundamon, ReadingStyle::Polite) => &ZUNDAMON_POLITE_BANK,
         (EmbeddedVoiceId::Zundamon, ReadingStyle::Competitive) => &ZUNDAMON_COMPETITIVE_BANK,
+        (EmbeddedVoiceId::Ritsu, ReadingStyle::Polite) => &RITSU_POLITE_BANK,
+        (EmbeddedVoiceId::Ritsu, ReadingStyle::Competitive) => &RITSU_COMPETITIVE_BANK,
     }
 }
 
-/// 内蔵2話者×2スタイル（四国めたん・ずんだもん・教師:波音リツ）のメタデータ・クレジット・クリップ総数を返す
+/// 内蔵3話者×2スタイル（四国めたん・ずんだもん・波音リツ）のメタデータ・クレジット・クリップ総数を返す
 #[must_use]
 pub fn audio_meta() -> EmbeddedAudioMeta {
     EmbeddedAudioMeta {
@@ -282,6 +290,13 @@ pub fn audio_meta() -> EmbeddedAudioMeta {
                 speaker_name: "ずんだもん".to_owned(),
                 style_name: "ノーマル".to_owned(),
                 credit_text: "VOICEVOX:ずんだもん".to_owned(),
+                clip_count: EXPECTED_CLIP_COUNT_PER_VOICE,
+            },
+            EmbeddedVoiceProfile {
+                id: EmbeddedVoiceId::Ritsu,
+                speaker_name: "波音リツ".to_owned(),
+                style_name: "ノーマル".to_owned(),
+                credit_text: "VOICEVOX:波音リツ".to_owned(),
                 clip_count: EXPECTED_CLIP_COUNT_PER_VOICE,
             },
         ],
@@ -350,15 +365,15 @@ mod tests {
     }
 
     #[test]
-    fn audio_meta_matches_two_voice_two_style_contract() {
+    fn audio_meta_matches_three_voice_two_style_contract() {
         let meta = audio_meta();
-        assert_eq!(meta.voices.len(), 2);
+        assert_eq!(meta.voices.len(), 3);
         assert_eq!(meta.default_voice, EmbeddedVoiceId::Metan);
         assert_eq!(meta.mime_type, "audio/ogg");
         assert_eq!(EXPECTED_CLIP_COUNT_PER_VOICE_STYLE, 202);
         assert_eq!(EXPECTED_CLIP_COUNT_PER_VOICE, 404);
         assert_eq!(meta.total_clip_count, EXPECTED_TOTAL_CLIP_COUNT);
-        assert_eq!(meta.total_clip_count, 808);
+        assert_eq!(meta.total_clip_count, 1212);
         assert_eq!(
             meta.combined_credit_text,
             "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ"
@@ -383,10 +398,20 @@ mod tests {
             assert_eq!(profile.credit_text, "VOICEVOX:ずんだもん");
             assert_eq!(profile.clip_count, EXPECTED_CLIP_COUNT_PER_VOICE);
         }
+
+        let ritsu = meta.voices.get(2);
+        assert!(ritsu.is_some());
+        if let Some(profile) = ritsu {
+            assert_eq!(profile.id, EmbeddedVoiceId::Ritsu);
+            assert_eq!(profile.speaker_name, "波音リツ");
+            assert_eq!(profile.style_name, "ノーマル");
+            assert_eq!(profile.credit_text, "VOICEVOX:波音リツ");
+            assert_eq!(profile.clip_count, EXPECTED_CLIP_COUNT_PER_VOICE);
+        }
     }
 
     #[test]
-    fn all_808_clips_are_embedded_and_valid_ogg_opus() {
+    fn all_1212_clips_are_embedded_and_valid_ogg_opus() {
         let mut total_bytes: usize = 0;
         let mut count: u32 = 0;
 
@@ -444,8 +469,15 @@ mod tests {
                 style,
                 part: AudioPart::Kami,
             });
-            assert!(metan_joka.is_ok() && zunda_joka.is_ok());
+            let ritsu_joka = get_audio_clip(AudioClipTarget::Joka {
+                voice: EmbeddedVoiceId::Ritsu,
+                style,
+                part: AudioPart::Kami,
+            });
+            assert!(metan_joka.is_ok() && zunda_joka.is_ok() && ritsu_joka.is_ok());
             assert_ne!(metan_joka, zunda_joka);
+            assert_ne!(metan_joka, ritsu_joka);
+            assert_ne!(zunda_joka, ritsu_joka);
         }
 
         for voice in EmbeddedVoiceId::ALL {
@@ -463,9 +495,9 @@ mod tests {
             assert_ne!(polite_joka, comp_joka);
         }
 
-        // 単体ポータブル .exe 向けに適切な容量（12MiB〜40MiB）に収まっていることを確認
+        // 単体ポータブル .exe 向けに適切な容量（18MiB〜60MiB）に収まっていることを確認
         assert!(
-            (12 * 1024 * 1024..=40 * 1024 * 1024).contains(&total_bytes),
+            (18 * 1024 * 1024..=60 * 1024 * 1024).contains(&total_bytes),
             "合計埋め込みサイズが不自然です: {total_bytes} bytes"
         );
     }

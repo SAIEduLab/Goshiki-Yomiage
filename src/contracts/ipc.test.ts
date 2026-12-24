@@ -143,6 +143,7 @@ describe("contracts/types & ipc schemas (v2 embedded audio, translation & probab
 
     expect(EmbeddedVoiceIdSchema.safeParse("metan").success).toBe(true);
     expect(EmbeddedVoiceIdSchema.safeParse("zundamon").success).toBe(true);
+    expect(EmbeddedVoiceIdSchema.safeParse("ritsu").success).toBe(true);
     expect(EmbeddedVoiceIdSchema.safeParse("other").success).toBe(false);
   });
 
@@ -209,6 +210,23 @@ describe("contracts/types & ipc schemas (v2 embedded audio, translation & probab
         voice: "zundamon",
         style: "competitive",
         part: "shimo",
+      }).success,
+    ).toBe(true);
+    expect(
+      AudioClipTargetSchema.safeParse({
+        kind: "poem",
+        voice: "ritsu",
+        style: "competitive",
+        poemId: 100,
+        part: "shimo",
+      }).success,
+    ).toBe(true);
+    expect(
+      AudioClipTargetSchema.safeParse({
+        kind: "joka",
+        voice: "ritsu",
+        style: "polite",
+        part: "kami",
       }).success,
     ).toBe(true);
     expect(
@@ -303,7 +321,7 @@ describe("contracts/types & ipc schemas (v2 embedded audio, translation & probab
     ).toBe(false);
   });
 
-  it("validates 2-voice x 2-style EmbeddedAudioMeta (808 clips total, 3-speaker credit)", () => {
+  it("validates 3-voice x 2-style EmbeddedAudioMeta (1212 clips total, 3-speaker credit)", () => {
     const meta = {
       voices: [
         {
@@ -320,10 +338,17 @@ describe("contracts/types & ipc schemas (v2 embedded audio, translation & probab
           creditText: "VOICEVOX:ずんだもん",
           clipCount: 404,
         },
+        {
+          id: "ritsu",
+          speakerName: "波音リツ",
+          styleName: "ノーマル",
+          creditText: "VOICEVOX:波音リツ",
+          clipCount: 404,
+        },
       ],
       defaultVoice: "metan",
       mimeType: "audio/ogg",
-      totalClipCount: 808,
+      totalClipCount: 1212,
       combinedCreditText: "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ",
     };
     expect(EmbeddedAudioMetaSchema.safeParse(meta).success).toBe(true);

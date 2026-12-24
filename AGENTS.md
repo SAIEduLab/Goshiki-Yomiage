@@ -44,11 +44,11 @@
 3. **`unsafe` 全面禁止・実行時外部依存ゼロ**:
    - 全 Rust コードで `unsafe_code = "forbid"` を維持し、`unsafe` ブロックは 0 箇所とする。
    - 実行時の外部 HTTP 通信（VOICEVOX サーバー接続、`reqwest`）、Windows 音声 API（WinRT / SAPI、`windows` クレート）、ネイティブ音声再生クレート（`rodio`）、外部プロセス起動（`Command::new("powershell")` / `cmd.exe` 等）は **全面禁止**。
-   - 音声は開発ビルド時に事前合成した 2 話者（四国めたん・ずんだもん）×2 読み上げスタイル（丁寧読み・競技リズム［波音リツ教師ハミング合成］）×各 202 本＝全 808 クリップ（100首×上下句＋序歌上下句）を `src-tauri/src/audio_assets.rs` にて `include_bytes!` でコンパイル時埋め込みし、`get_audio_clip` コマンドで `tauri::ipc::Response`（バイナリ）として供給する。
+   - 音声は開発ビルド時に事前合成した 3 話者（四国めたん・ずんだもん・波音リツ）×2 読み上げスタイル（丁寧読み・競技リズム［波音リツ歌唱専用モデル／波音リツ教師ハミング合成］）×各 202 本＝全 1,212 クリップ（100首×上下句＋序歌上下句）を `src-tauri/src/audio_assets.rs` にて `include_bytes!` でコンパイル時埋め込みし、`get_audio_clip` コマンドで `tauri::ipc::Response`（バイナリ）として供給する。
 4. **レイヤー分離**:
    - `src-tauri/src/domain/`: 純粋なドメインモデル・状態遷移・デッキ生成・お手つき札（空札）制御・動的決まり字計算。**`tauri` クレート・I/O に依存してはならない**（単体 `cargo test` で完全に検証可能にする）。
    - `src-tauri/src/data/`: 100首データ・序歌データ（現代語訳 `modern_translation` を含む）・データ完全性テストのみ。副作用・状態を持たない。
-   - `src-tauri/src/audio_assets.rs`: `include_bytes!` による 2 話者×2 スタイル×202＝全 808 音声クリップ埋め込み・メタデータ（`EmbeddedAudioMeta` / VOICEVOX 3 話者合算クレジット含む）・バイナリ検証テストのみ。
+   - `src-tauri/src/audio_assets.rs`: `include_bytes!` による 3 話者×2 スタイル×202＝全 1,212 音声クリップ埋め込み・メタデータ（`EmbeddedAudioMeta` / VOICEVOX 3 話者合算クレジット含む）・バイナリ検証テストのみ。
    - `src-tauri/src/lib.rs`: Tauri コマンドハンドラ（全 10 コマンド）・`AppState`・イベント発行（薄いアダプタ層）。
 5. **Serde / Tauri IPC 契約**:
    - すべての公開ドメイン構造体・列挙体は `#[serde(rename_all = "camelCase")]` を付与する。
@@ -102,7 +102,7 @@
 |---|---|---|
 | `architect` | `AGENTS.md`, `docs/architecture.md`, `package.json`, `tsconfig*.json`, `vite.config.ts`, `vitest.config.ts`, `eslint.config.js`, `src/contracts/*`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/build.rs`, `src-tauri/capabilities/*`, `src-tauri/icons/*`, `src-tauri/src/domain/types.rs` | 基盤・契約の確定担当。 |
 | `poems-data` | `src-tauri/src/data/*`（`mod.rs`, `blue.rs`, `pink.rs`, `yellow.rs`, `green.rs`, `orange.rs`, `joka.rs` 等） | **専有所有**。`src-tauri/src/data/` 以外のファイルは編集禁止。公開関数 8 本を維持。 |
-| `audio-baker` | `scripts/bake-audio.py`, `src-tauri/assets/audio/*`, `src-tauri/src/audio_assets.rs` | **専有所有**。開発時ローカル VOICEVOX から 2 話者×2 スタイル×202＝全 808 音声を生成・検証し、`audio_assets.rs` の公開契約（`EXPECTED_CLIP_COUNT_PER_VOICE_STYLE`, `EXPECTED_CLIP_COUNT_PER_VOICE`, `EXPECTED_TOTAL_CLIP_COUNT`, `audio_meta()`, `get_audio_clip(AudioClipTarget)`）を実装。他ディレクトリ編集禁止。 |
+| `audio-baker` | `scripts/bake-audio.py`, `src-tauri/assets/audio/*`, `src-tauri/src/audio_assets.rs` | **専有所有**。開発時ローカル VOICEVOX から 3 話者×2 スタイル×202＝全 1,212 音声を生成・検証し、`audio_assets.rs` の公開契約（`EXPECTED_CLIP_COUNT_PER_VOICE_STYLE`, `EXPECTED_CLIP_COUNT_PER_VOICE`, `EXPECTED_TOTAL_CLIP_COUNT`, `audio_meta()`, `get_audio_clip(AudioClipTarget)`）を実装。他ディレクトリ編集禁止。 |
 | `rust-engine` | `src-tauri/src/domain/*`（`types.rs` 契約維持）, `src-tauri/src/lib.rs`, `src-tauri/src/main.rs`（旧 `src-tauri/src/speech/` は削除） | `domain/types.rs` の公開型・serde 契約、および `data::*` / `audio_assets::*` 公開シグネチャを破壊しないこと。`data/` と `audio_assets.rs` / `assets/audio/` は編集禁止。 |
 | `frontend` | `index.html`, `src/*`（`src/contracts/*` を除く） | `src/contracts/*` は読み取り専用。契約変更が必要な場合は必ずボードで合意を取ること。 |
 | `auditor` | **読み取り専用**（全ファイル閲覧可、編集禁止） | 独立監査チェックリストに基づき検証し、事実ベースで指摘を報告する。 |
@@ -136,7 +136,7 @@
    - [ ] `npm.cmd test` が全件 PASS
    - [ ] `npm.cmd run build` が成功し `dist/` が生成される
    - [ ] `cargo clippy --all-targets -- -D warnings` がエラー 0 件・警告 0 件
-   - [ ] `cargo test` が全件 PASS（100首＋序歌の現代語訳含む全数検証・2話者×2スタイル808埋め込み音声検証・セッション状態遷移・お手つき確率抽選/既読本札/終盤解禁/本札完読即終了ロジック・動的決まり字を含む）
+   - [ ] `cargo test` が全件 PASS（100首＋序歌の現代語訳含む全数検証・3話者×2スタイル1,212埋め込み音声検証・セッション状態遷移・お手つき確率抽選/既読本札/終盤解禁/本札完読即終了ロジック・動的決まり字を含む）
 2. **型・IPC 契約一致**:
    - [ ] `src-tauri/src/domain/types.rs` の全公開型・フィールド名・enum 値が `src/contracts/types.ts` の Zod スキーマと 1:1 一致している
    - [ ] `src-tauri/src/lib.rs` の `tauri::generate_handler![...]` に登録された全 10 コマンド名・引数名（camelCase変換後）が `src/contracts/ipc.ts` と完全一致している
@@ -147,14 +147,14 @@
    - [ ] 全 100 首 + 序歌が 5 句構造・4 表記（`kanji`, `fuda_kana`, `modern_kana`, `tts_reading`）および正確な現代語訳（`modern_translation`）で誤りなく、100 首標準決まり字が一意性テストに合格している
 4. **完全アプリ内完結・事前埋め込み音声＆再生速度調整**:
    - [ ] `src-tauri/Cargo.toml` に `reqwest`, `rodio`, `windows`, `tokio` が存在せず、実行時 VOICEVOX 接続・Windows TTS・外部プロセス起動の残骸がリポジトリ全体に 0 件である
-   - [ ] `src-tauri/assets/audio/{metan,zundamon,metan_competitive,zundamon_competitive}/` に全 808 ファイル（2 話者×2 スタイル×202 本）が存在し、`ffprobe` 品質検証を通過し、`src-tauri/src/audio_assets.rs` で全件 `include_bytes!` 埋め込みされている（旧直下の `assets/audio/*.ogg` 残存ゼロ）
-   - [ ] `CatalogResponse.audioMeta.combinedCreditText`（`VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ`）または選択話者クレジットが画面表示され、UI から四国めたん／ずんだもん・丁寧読み／競技リズム（1首完結／返し連読）を切替・試し聴きできる
+   - [ ] `src-tauri/assets/audio/{metan,zundamon,ritsu,metan_competitive,zundamon_competitive,ritsu_competitive}/` に全 1,212 ファイル（3 話者×2 スタイル×202 本）が存在し、`ffprobe` 品質検証を通過し、`src-tauri/src/audio_assets.rs` で全件 `include_bytes!` 埋め込みされている（旧直下の `assets/audio/*.ogg` 残存ゼロ）
+   - [ ] `CatalogResponse.audioMeta.combinedCreditText`（`VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ`）または選択話者クレジットが画面表示され、UI から四国めたん／ずんだもん／波音リツ・丁寧読み／競技リズム（1首完結／返し連読）を切替・試し聴きできる
    - [ ] 再生速度調整バー（`0.60x〜1.80x`）が `preservesPitch = true`（および `defaultPlaybackRate` 設定による `src` 代入時リセット対策）付きでリアルタイム反映され、音量・上下句間合い・返し間合い（`0〜5000ms`）・下の句 2 回読み・自動進行・音声オフ（プロンプター）・即時停止が正しく動作する
    - [ ] お手つき札（空札）の独立確率抽選（`probabilityPercent: 0..=80`、`maxCount`、`includeAlreadyRead`、終盤解禁 `activateBelowRemaining: null | 2..=100`）が序盤安全区間・本札完読即終了・ネタバレなし進捗の不変条件をすべて満たす
    - [ ] 生成した `blob:` URL が確実に `URL.revokeObjectURL` で解放されている
 5. **単体ポータブル `.exe` ＆ 完全オフライン完結**:
    - [ ] `index.html` / `src/` / `dist/` / `src-tauri/src/` に外部 URL（`http://`, `https://`）が含まれていない（`tauri.conf.json` の `$schema` と Tauri ローカルプロトコル `http://ipc.localhost` / `http://asset.localhost` を除く）
-   - [ ] `npm.cmd run tauri:build:portable` が成功し、フロントエンド＋100首データ＋808音声すべてを内包した単体 `release/五色百人一首_詠み人.exe`（元バイナリ `src-tauri/target/release/goshiki-hyakunin-isshu.exe`、`OpusHead` 808 個）が生成され、VOICEVOX 無し環境で単独起動クラッシュしない
+   - [ ] `npm.cmd run tauri:build:portable` が成功し、フロントエンド＋100首データ＋1,212音声すべてを内包した単体 `release/五色百人一首_詠み人.exe`（元バイナリ `src-tauri/target/release/goshiki-hyakunin-isshu.exe`、`OpusHead` 1,212 個）が生成され、VOICEVOX 無し環境で単独起動クラッシュしない
    - [ ] `unsafe` / `unwrap()` / `expect()` / `panic!()` / `todo!()` / `any` / `@ts-ignore` / 無検証 `as` キャストが本番コードに残存していない
 6. **パブリック GitHub 公開・プライバシー保護**:
    - [ ] 全追跡ファイルおよび全 Git コミット履歴（`git log --all --format=fuller -p`）に OS ユーザー名・PC ホスト名・ローカル絶対パス（ドライブレター付き絶対パスやホームディレクトリ絶対パス）・個人メールアドレス（`@users.noreply.github.com` 以外）・シークレット類が **0 件** である
@@ -185,5 +185,5 @@
    - push 前に `npm.cmd run check:integrity:history` で全履歴プライバシー 0 件を確認して `origin/main` へ push する。
    - GitHub Actions（`.github/workflows/ci.yml`）の全ジョブ（`Frontend / Integrity / Audio Verify`・`Rust Lint / Tests / Portable EXE Build`）が全パスするまで完了を見届ける。失敗した場合は修正→再監査→再 push を行う。
 6. **単体ポータブル `.exe` のローカルコンパイル＆バイナリ検証**:
-   - CI 全パス後、アプリコード・設定・アセットに変更がある場合は必須で `npm.cmd run tauri:build:portable` および `npm.cmd run check:integrity:exe`（サイズ妥当性・`OpusHead=808`）を実行して完了報告する。
+   - CI 全パス後、アプリコード・設定・アセットに変更がある場合は必須で `npm.cmd run tauri:build:portable` および `npm.cmd run check:integrity:exe`（サイズ妥当性・`OpusHead=1212`）を実行して完了報告する。
    - ドキュメント追記のみでアプリ本体バイナリに差分がない場合は、CI 側のビルド＆バイナリ検証 PASS（および既存成果物の `npm.cmd run check:integrity:exe` 確認）をもってローカル再ビルドを省略可とする。

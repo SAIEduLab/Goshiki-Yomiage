@@ -509,6 +509,8 @@ export function formatVoiceLabel(voice: EmbeddedVoiceId): string {
       return EMBEDDED_VOICE_LABELS_JA.metan;
     case "zundamon":
       return EMBEDDED_VOICE_LABELS_JA.zundamon;
+    case "ritsu":
+      return EMBEDDED_VOICE_LABELS_JA.ritsu;
   }
 }
 
@@ -518,6 +520,8 @@ export function formatVoiceShortLabel(voice: EmbeddedVoiceId): string {
       return "めたん";
     case "zundamon":
       return "ずんだもん";
+    case "ritsu":
+      return "リツ";
   }
 }
 

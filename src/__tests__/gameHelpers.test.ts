@@ -24,6 +24,8 @@ import {
   formatReadingStyleShortLabel,
   formatSessionPhase,
   formatSpeechBackend,
+  formatVoiceLabel,
+  formatVoiceShortLabel,
   getEffectiveKarafudaProbability,
   getLiveKarafudaGateStatus,
   getUnselectedColors,
@@ -265,6 +267,13 @@ describe("gameHelpers", () => {
     expect(formatCompetitiveFlowLabel("single")).toBe("1首完結");
     expect(formatCompetitiveFlowLabel("kaeshi")).toBe("返し連読");
 
+    expect(formatVoiceLabel("metan")).toBe("四国めたん");
+    expect(formatVoiceLabel("zundamon")).toBe("ずんだもん");
+    expect(formatVoiceLabel("ritsu")).toBe("波音リツ");
+    expect(formatVoiceShortLabel("metan")).toBe("めたん");
+    expect(formatVoiceShortLabel("zundamon")).toBe("ずんだもん");
+    expect(formatVoiceShortLabel("ritsu")).toBe("リツ");
+
     expect(
       formatReadingModeSummary({
         ...createDefaultSpeechSettings(),
@@ -280,6 +289,29 @@ describe("gameHelpers", () => {
         competitiveFlow: "kaeshi",
       }),
     ).toBe("ずんだもん・競技（返し）");
+    expect(
+      formatReadingModeSummary({
+        ...createDefaultSpeechSettings(),
+        voice: "ritsu",
+        readingStyle: "polite",
+      }),
+    ).toBe("波音リツ・丁寧");
+    expect(
+      formatReadingModeSummary({
+        ...createDefaultSpeechSettings(),
+        voice: "ritsu",
+        readingStyle: "competitive",
+        competitiveFlow: "single",
+      }),
+    ).toBe("波音リツ・競技（1首）");
+    expect(
+      formatReadingModeSummary({
+        ...createDefaultSpeechSettings(),
+        voice: "ritsu",
+        readingStyle: "competitive",
+        competitiveFlow: "kaeshi",
+      }),
+    ).toBe("波音リツ・競技（返し）");
     expect(
       formatReadingModeSummary({
         ...createDefaultSpeechSettings(),

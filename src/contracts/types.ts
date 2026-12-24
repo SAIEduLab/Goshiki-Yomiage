@@ -58,13 +58,14 @@ export const JokaSchema = z.object({
 });
 export type Joka = z.infer<typeof JokaSchema>;
 
-export const EMBEDDED_VOICE_VALUES = ["metan", "zundamon"] as const;
+export const EMBEDDED_VOICE_VALUES = ["metan", "zundamon", "ritsu"] as const;
 export const EmbeddedVoiceIdSchema = z.enum(EMBEDDED_VOICE_VALUES);
 export type EmbeddedVoiceId = z.infer<typeof EmbeddedVoiceIdSchema>;
 
 export const EMBEDDED_VOICE_LABELS_JA: Readonly<Record<EmbeddedVoiceId, string>> = {
   metan: "四国めたん",
   zundamon: "ずんだもん",
+  ritsu: "波音リツ",
 };
 
 export const READING_STYLE_VALUES = ["polite", "competitive"] as const;

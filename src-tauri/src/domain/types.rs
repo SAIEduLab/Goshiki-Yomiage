@@ -206,7 +206,7 @@ impl Joka {
     }
 }
 
-/// 内蔵読み上げ話者ID（完全埋め込み2話者構成）
+/// 内蔵読み上げ話者ID（完全埋め込み3話者構成）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EmbeddedVoiceId {
@@ -214,17 +214,20 @@ pub enum EmbeddedVoiceId {
     Metan,
     /// ずんだもん（ノーマル）
     Zundamon,
+    /// 波音リツ（ノーマル）
+    Ritsu,
 }
 
 impl EmbeddedVoiceId {
     /// 全内蔵話者（表示順）
-    pub const ALL: [Self; 2] = [Self::Metan, Self::Zundamon];
+    pub const ALL: [Self; 3] = [Self::Metan, Self::Zundamon, Self::Ritsu];
 
     /// 日本語話者名
     pub const fn label_ja(self) -> &'static str {
         match self {
             Self::Metan => "四国めたん",
             Self::Zundamon => "ずんだもん",
+            Self::Ritsu => "波音リツ",
         }
     }
 }
@@ -315,7 +318,7 @@ pub struct EmbeddedVoiceProfile {
     pub clip_count: u32,
 }
 
-/// コンパイル時埋め込み音声のメタデータ（2話者 × 2スタイル ＝ 計808クリップ）
+/// コンパイル時埋め込み音声のメタデータ（3話者 × 2スタイル ＝ 計1212クリップ）
 ///
 /// 合算クレジットは `"VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ"` を用いる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,7 +448,7 @@ pub enum SpeechBackendKind {
 pub struct SpeechSettings {
     /// 音声モード（Embedded / Off）
     pub backend: SpeechBackendKind,
-    /// 内蔵読み手話者（Metan: 四国めたん / Zundamon: ずんだもん）
+    /// 内蔵読み手話者（Metan: 四国めたん / Zundamon: ずんだもん / Ritsu: 波音リツ）
     pub voice: EmbeddedVoiceId,
     /// 読み上げスタイル（Polite: 丁寧読み / Competitive: 競技リズム）
     pub reading_style: ReadingStyle,
@@ -850,6 +853,29 @@ mod tests {
         assert_eq!(joka_json["voice"], "zundamon");
         assert_eq!(joka_json["style"], "polite");
         assert_eq!(joka_json["part"], "shimo");
+
+        let ritsu_target = AudioClipTarget::Poem {
+            voice: EmbeddedVoiceId::Ritsu,
+            style: ReadingStyle::Competitive,
+            poem_id: 100,
+            part: AudioPart::Shimo,
+        };
+        let ritsu_json = serde_json::to_value(ritsu_target).unwrap();
+        assert_eq!(ritsu_json["kind"], "poem");
+        assert_eq!(ritsu_json["voice"], "ritsu");
+        assert_eq!(ritsu_json["style"], "competitive");
+        assert_eq!(ritsu_json["poemId"], 100);
+        assert_eq!(ritsu_json["part"], "shimo");
+
+        assert_eq!(EmbeddedVoiceId::Ritsu.label_ja(), "波音リツ");
+        assert_eq!(EmbeddedVoiceId::ALL.len(), 3);
+        let ritsu_roundtrip: EmbeddedVoiceId =
+            serde_json::from_value(serde_json::json!("ritsu")).unwrap();
+        assert_eq!(ritsu_roundtrip, EmbeddedVoiceId::Ritsu);
+        assert_eq!(
+            serde_json::to_value(EmbeddedVoiceId::Ritsu).unwrap(),
+            serde_json::json!("ritsu")
+        );
     }
 
     #[test]

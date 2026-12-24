@@ -70,7 +70,7 @@ function toClipTarget(
 }
 
 /**
- * 埋め込み音声（2話者×2スタイル×202＝全808クリップ）を WebView2 `HTMLAudioElement` でシーケンス再生するエンジン。
+ * 埋め込み音声（3話者×2スタイル×202＝全1212クリップ）を WebView2 `HTMLAudioElement` でシーケンス再生するエンジン。
  *
  * - `preservesPitch = true` 強制＋`playbackRate` リアルタイム即時反映
  * - 丁寧読み / 競技リズム（1首完結・返し連読）の完全シーケンス制御

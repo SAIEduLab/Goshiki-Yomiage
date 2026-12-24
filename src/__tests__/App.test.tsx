@@ -189,10 +189,17 @@ function createMockIpc(
           creditText: "VOICEVOX:ずんだもん",
           clipCount: 404,
         },
+        {
+          id: "ritsu",
+          speakerName: "波音リツ",
+          styleName: "ノーマル",
+          creditText: "VOICEVOX:波音リツ",
+          clipCount: 404,
+        },
       ],
       defaultVoice: "metan",
       mimeType: "audio/ogg",
-      totalClipCount: 808,
+      totalClipCount: 1212,
       combinedCreditText:
         "VOICEVOX:四国めたん / VOICEVOX:ずんだもん / VOICEVOX:波音リツ",
     },
@@ -565,7 +572,7 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
     expect(screen.getByTestId("finished-modern-translation")).toBeTruthy();
   });
 
-  it("四国めたん／ずんだもん切替・丁寧／競技クイック切替・試し聞き連動・再生速度バー（preservesPitch=true）が動作する", async () => {
+  it("四国めたん／ずんだもん切替・丁寧／競技クイック切替・試し聞き連動・再生速度バー（preservesPitch=true）が動作する（波音リツは専用テストで検証）", async () => {
     const audios: StubAudio[] = [];
     const createdUrls: string[] = [];
     const revokedUrls: string[] = [];
@@ -611,10 +618,10 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
       "ずんだもん・競技（1首）",
     );
 
-    // 詠み手・速度タブで808音声3話者クレジット・競技進行UI・試し聞き(competitive連動)を確認
+    // 詠み手・速度タブで1212音声3話者クレジット・競技進行UI・試し聞き(competitive連動)を確認
     fireEvent.click(screen.getByRole("tab", { name: "詠み手・速度" }));
     const metaBox = screen.getByTestId("audio-meta-box");
-    expect(metaBox.textContent).toContain("全808音声");
+    expect(metaBox.textContent).toContain("全1212音声");
     expect(metaBox.textContent).toContain("VOICEVOX:波音リツ");
     expect(screen.getByTestId("competitive-mode-box")).toBeTruthy();
 
@@ -1420,5 +1427,96 @@ describe("五色百人一首 詠み人 UI 統合テスト", () => {
     fireEvent.click(entry3);
     expect(entry3.getAttribute("aria-expanded")).toBe("true");
     expect(entry1.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("波音リツをクイック切替・サイドバーから選択でき、ヒント文・試し聞き・開始時クリップが ritsu で連動する", async () => {
+    const mock = createMockIpc();
+    const audios: StubAudio[] = [];
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+
+    render(
+      <App
+        ipcClient={mock.client}
+        audioOptions={{
+          createAudio: () => {
+            const a = new StubAudio();
+            audios.push(a);
+            return a;
+          },
+          createObjectUrl: () => {
+            const url = `blob:ritsu-ui-${String(createdUrls.length + 1)}`;
+            createdUrls.push(url);
+            return url;
+          },
+          revokeObjectUrl: (url) => {
+            revokedUrls.push(url);
+          },
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mock.spies.onSessionUpdated).toHaveBeenCalled();
+    });
+
+    // 下部ライブバーの「リツ」クイック切替
+    fireEvent.click(screen.getByRole("button", { name: "リツ" }));
+    expect(screen.getByTestId("idle-reading-mode").textContent).toContain(
+      "波音リツ・丁寧",
+    );
+
+    // 詠み手・速度タブで「波音リツ」ラジオ選択状態と競技リズムヒント文を確認
+    fireEvent.click(screen.getByRole("tab", { name: "詠み手・速度" }));
+    const ritsuRadio = screen.getByRole("radio", { name: /波音リツ/ });
+    expect(ritsuRadio.getAttribute("aria-checked")).toBe("true");
+
+    // 丁寧読み → 競技リズムへ切替すると波音リツ歌唱専用モデルのヒント文になる
+    fireEvent.click(screen.getByRole("radio", { name: "競技リズム" }));
+    expect(
+      screen.getByText("競技かるた風の節回し・下の句余韻（波音リツ歌唱専用モデル合成）"),
+    ).toBeTruthy();
+
+    // 試し聞きが ritsu + competitive で呼ばれる
+    fireEvent.click(screen.getByRole("button", { name: "試し聞き" }));
+    await waitFor(() => {
+      expect(mock.spies.getAudioClip).toHaveBeenCalledWith({
+        kind: "joka",
+        voice: "ritsu",
+        style: "competitive",
+        part: "kami",
+      });
+    });
+    audios[0]?.emitEnded();
+
+    // 他話者へ切り替えるとヒント文が教師ハミング合成表記へ戻る
+    fireEvent.click(screen.getByRole("radio", { name: /四国めたん/ }));
+    expect(
+      screen.getByText("競技かるた風の節回し・下の句余韻（波音リツ教師ハミング合成）"),
+    ).toBeTruthy();
+
+    // サイドバーから再度「波音リツ」を選び、試合開始すると ritsu 音声を取得
+    fireEvent.click(ritsuRadio);
+    const startBtns = screen.getAllByRole("button", { name: /詠み上げを始める/ });
+    const heroStart = startBtns[0];
+    expect(heroStart).toBeDefined();
+    if (heroStart !== undefined) {
+      fireEvent.click(heroStart);
+    }
+
+    await waitFor(() => {
+      expect(mock.spies.getAudioClip).toHaveBeenCalledWith({
+        kind: "poem",
+        voice: "ritsu",
+        style: "competitive",
+        poemId: 1,
+        part: "kami",
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "リセット" }));
+    await waitFor(() => {
+      expect(revokedUrls).toEqual(createdUrls);
+    });
   });
 });

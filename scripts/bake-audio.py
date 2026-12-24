@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 r"""
-五色百人一首 詠み人（全100首＋序歌＝202クリップ × 2話者 × 2スタイル＝計808クリップ）
+五色百人一首 詠み人（全100首＋序歌＝202クリップ × 3話者 × 2スタイル＝計1212クリップ）
 事前 VOICEVOX 短歌音声ベイク＆3層デジタル全数検証スクリプト
 
-- 収録話者（デフォルト両方）:
+- 収録話者（デフォルト全て）:
   - metan    : 四国めたん（トーク: ノーマル id=2 / ハミング: ノーマル id=3002, VOICEVOX:四国めたん）
   - zundamon : ずんだもん（トーク: ノーマル id=3 / ハミング: ノーマル id=3003, VOICEVOX:ずんだもん）
+  - ritsu    : 波音リツ（トーク: ノーマル id=9 / 歌唱専用モデル: ノーマル id=6000, VOICEVOX:波音リツ）
 - 収録スタイル（--style polite | competitive | all）:
-  - polite      : 丁寧読み（トークAPI）-> src-tauri/assets/audio/{metan,zundamon}/*.ogg
-  - competitive : 競技リズム（ハミングAPI、教師: 波音リツ id=6000, VOICEVOX:波音リツ）
-                  -> src-tauri/assets/audio/{metan_competitive,zundamon_competitive}/*.ogg
+  - polite      : 丁寧読み（トークAPI）-> src-tauri/assets/audio/{metan,zundamon,ritsu}/*.ogg
+  - competitive : 競技リズム（ハミング/歌唱API、教師: 波音リツ id=6000, VOICEVOX:波音リツ）
+                  -> src-tauri/assets/audio/{metan_competitive,zundamon_competitive,ritsu_competitive}/*.ogg
 - 元データ: src-tauri/src/data/{blue,pink,yellow,green,orange,joka}.rs
-- 監査ログ: scripts/baked-readings-audit.json（全808クリップの発音モーラ・音素・
+- 監査ログ: scripts/baked-readings-audit.json（全1212クリップの発音モーラ・音素・
   ffprobe/volumedetect/silencedetect・発話速度・外れ値候補をスタイル＆話者別・全体で網羅出力）
 
 使用例:
-  # 競技リズム 2話者×202＝404クリップを一括ベイク（既存の丁寧読み404本は変更しない）
+  # 競技リズム 3話者×202＝606クリップを一括ベイク（既存の丁寧読み606本は変更しない）
   python scripts/bake-audio.py --style competitive
 
   # 代表サンプルのみ競技リズム試作（歌番号・joka・clip_id いずれも可）
   python scripts/bake-audio.py --style competitive --only joka,1,3,17,44,76,87,100
 
-  # 既存 OGG 全808ファイルの ffprobe / 波形品質検証のみ
+  # 既存 OGG 全1212ファイルの ffprobe / 波形品質検証のみ
   python scripts/bake-audio.py --verify-only
 
   # VOICEVOX run.exe を自動起動→ベイク→自動停止まで一括実行
@@ -84,8 +85,17 @@ VOICE_PROFILES: dict[str, dict[str, Any]] = {
         "expected_style_name": "ノーマル",
         "default_credit": "VOICEVOX:ずんだもん",
     },
+    "ritsu": {
+        "voice_id": "ritsu",
+        "speaker_id": 9,
+        "singer_id": 6000,
+        "competitive_high_midi": 60.0,  # 261.6 Hz（波音リツ丁寧読み中央値238.5Hzに近い落ち着いた中低音域・歌唱専用モデル）
+        "expected_speaker_name": "波音リツ",
+        "expected_style_name": "ノーマル",
+        "default_credit": "VOICEVOX:波音リツ",
+    },
 }
-VOICE_ORDER: tuple[str, ...] = ("metan", "zundamon")
+VOICE_ORDER: tuple[str, ...] = ("metan", "zundamon", "ritsu")
 STYLE_ORDER: tuple[str, ...] = ("polite", "competitive")
 
 # 競技リズム（全日本かるた協会 公式5・3・1・6方式 2音一直線朗詠＋息圧LPFにんじん型余韻）定数
@@ -185,7 +195,7 @@ DEFAULT_PAUSE_MORA_KAMI_QUERY_SEC = 0.22  # speedScale=0.70 適用後 実効約 
 DEFAULT_PAUSE_MORA_SHIMO_QUERY_SEC = 0.23  # speedScale=0.70 適用後 実効約 0.329 秒
 OUTPUT_SAMPLING_RATE = 24000
 
-# FFmpeg 発話区間 RMS 正規化・Opus エンコード設定（全808本で合計約20〜26MiB・高音質軽量バランス）
+# FFmpeg 発話区間 RMS 正規化・Opus エンコード設定（全1212本で合計約37.5MiB・高音質軽量バランス）
 TARGET_ACTIVE_RMS_DBFS = -15.5
 LIMITER_CEILING_LINEAR = 0.794  # 約 -2.0 dBFS（Opus エンコード後のオーバーシュート込みで音割れゼロ保証）
 DEFAULT_OPUS_BITRATE = "40k"
@@ -1466,7 +1476,7 @@ def build_competitive_query(
 def compute_active_speech_gain_db(wav_path: Path) -> tuple[float, float]:
     """
     16-bit PCM WAV から無音区間（<-40 dBFS）を除いた発話区間 RMS を厳密算出し、
-    全404クリップ（2話者・上下句の長さ差に関わらず）で均一な体感音量になる線形ゲイン(dB)とWAV尺を返す。
+    全1212クリップ（3話者・2スタイル・上下句の長さ差に関わらず）で均一な体感音量になる線形ゲイン(dB)とWAV尺を返す。
     """
     with wave.open(str(wav_path), "rb") as wf:
         sr = wf.getframerate()
@@ -1959,7 +1969,7 @@ def resolve_engine_executable(raw_pattern: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="五色百人一首 詠み人（四国めたん＋ずんだもん × 丁寧/競技 計808クリップ）VOICEVOX 音声ベイク＆全数監査"
+        description="五色百人一首 詠み人（四国めたん＋ずんだもん＋波音リツ × 丁寧/競技 計1212クリップ）VOICEVOX 音声ベイク＆全数監査"
     )
     parser.add_argument("--url", default="http://127.0.0.1:50021", help="VOICEVOX Engine URL")
     parser.add_argument(
@@ -1974,8 +1984,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--voices",
-        default="metan,zundamon",
-        help="対象話者（カンマ区切り: metan,zundamon / metan / zundamon）",
+        default="metan,zundamon,ritsu",
+        help="対象話者（カンマ区切り: metan,zundamon,ritsu / metan / zundamon / ritsu）",
     )
     parser.add_argument(
         "--speaker-id",
@@ -2167,7 +2177,7 @@ def main() -> int:
                 _, sg_name, sg_style, _ = client.resolve_singer(singer_id)
                 if sg_name != prof["expected_speaker_name"] or sg_style != prof["expected_style_name"]:
                     raise RuntimeError(
-                        f"ハミング話者不一致 ({v}): expected=({prof['expected_speaker_name']}, "
+                        f"歌唱/ハミング話者不一致 ({v}): expected=({prof['expected_speaker_name']}, "
                         f"{prof['expected_style_name']}), actual=({sg_name}, {sg_style})"
                     )
             voice_meta_map[v] = {
@@ -2180,7 +2190,7 @@ def main() -> int:
             }
             print(
                 f"[voicevox] v{vv_version} | voice={v} | 話者: {sname} ({style_name}, "
-                f"talk={sid}, humming={singer_id}) | {credit} | styles={selected_styles} | bitrate={cfg.opus_bitrate}"
+                f"talk={sid}, sing={singer_id}) | {credit} | styles={selected_styles} | bitrate={cfg.opus_bitrate}"
             )
 
         t0 = time.time()
@@ -2304,7 +2314,7 @@ def main() -> int:
                     ),
                 }
 
-        # 部分再ベイク（--only / 単一 --voices / 単一 --style）時は既存監査 JSON とマージし全808本整合を維持
+        # 部分再ベイク（--only / 単一 --voices / 単一 --style）時は既存監査 JSON とマージし全1212本整合を維持
         final_records = new_records
         merged_voice_meta = dict(voice_meta_map)
         is_partial = (

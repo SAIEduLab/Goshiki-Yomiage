@@ -67,11 +67,13 @@
   --goshiki-orange-tint: #fdf1e9;
   --goshiki-orange-border: #e7a782;
 
-  /* 話者アクセント（四国めたん／ずんだもん） */
+  /* 話者アクセント（四国めたん／ずんだもん／波音リツ） */
   --voice-metan: #7b3e62;
   --voice-metan-tint: #f9eff5;
   --voice-zundamon: #2f7d4a;
   --voice-zundamon-tint: #edf7f0;
+  --voice-ritsu: #9e313f;
+  --voice-ritsu-tint: #fbf0f1;
 
   --shadow-fuda: 0 10px 32px rgba(34, 28, 18, 0.07), 0 1px 4px rgba(34, 28, 18, 0.04);
   --shadow-drawer: -12px 0 32px rgba(28, 22, 14, 0.14);
@@ -332,6 +334,18 @@ select:focus-visible {
 @media (max-width: 960px) {
   .workspace-body {
     grid-template-columns: 268px minmax(0, 1fr);
+  }
+
+  .voice-card-grid {
+    gap: 4px;
+  }
+
+  .voice-card-btn {
+    padding: 7px 2px;
+  }
+
+  .voice-card-name {
+    font-size: 0.72rem;
   }
 }
 
@@ -802,21 +816,21 @@ select:focus-visible {
 
 .voice-card-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .voice-card-btn {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 2px;
-  padding: 9px 10px;
+  padding: 8px 4px;
   border-radius: 8px;
   border: 1.5px solid var(--hairline);
   background: var(--bg-paper);
   cursor: pointer;
-  text-align: left;
+  text-align: center;
   transition: all 0.15s ease;
 }
 
@@ -834,11 +848,17 @@ select:focus-visible {
   border-color: var(--voice-zundamon);
 }
 
+.voice-card-btn--ritsu.voice-card-btn--active {
+  background: var(--voice-ritsu-tint);
+  border-color: var(--voice-ritsu);
+}
+
 .voice-card-name {
   font-family: var(--font-mincho);
-  font-size: 0.88rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: var(--ink-primary);
+  white-space: nowrap;
 }
 
 .voice-card-style {
@@ -2069,6 +2089,11 @@ select:focus-visible {
 
 .quick-voice-btn--zundamon.quick-voice-btn--active {
   background: var(--voice-zundamon);
+  color: #fff;
+}
+
+.quick-voice-btn--ritsu.quick-voice-btn--active {
+  background: var(--voice-ritsu);
   color: #fff;
 }
 

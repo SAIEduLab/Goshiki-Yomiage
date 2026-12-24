@@ -800,4 +800,56 @@ describe("EmbeddedAudioSequencer", () => {
 
     seq.dispose();
   });
+
+  it("波音リツ（voice='ritsu'）で丁寧読み・競技リズムのクリップを取得できる", async () => {
+    const fetched: AudioClipTarget[] = [];
+    const audios: FakeAudio[] = [];
+
+    const seq = new EmbeddedAudioSequencer(
+      {
+        ...createDefaultSpeechSettings(),
+        voice: "ritsu",
+        readingStyle: "polite",
+      },
+      {
+        fetchClip: (target) => {
+          fetched.push(target);
+          return Promise.resolve(new ArrayBuffer(16));
+        },
+        getMimeType: () => "audio/ogg",
+        onStageChange: vi.fn(),
+        onAutoAdvance: vi.fn(),
+        onKaeshiAdvance: vi.fn(),
+        onError: vi.fn(),
+        createAudio: () => {
+          const a = new FakeAudio();
+          audios.push(a);
+          return a;
+        },
+        createObjectUrl: () => `blob:ritsu-${String(audios.length)}`,
+        revokeObjectUrl: vi.fn(),
+      },
+    );
+
+    seq.playTarget({ kind: "joka" }, "kamiOnly");
+    await flushMicrotasks();
+    audios[0]?.emitEnded();
+    await flushMicrotasks();
+
+    seq.updateSettings({
+      ...createDefaultSpeechSettings(),
+      voice: "ritsu",
+      readingStyle: "competitive",
+    });
+    seq.playTarget({ kind: "poem", poemId: 100 }, "shimoOnly");
+    await flushMicrotasks();
+    audios[1]?.emitEnded();
+    await flushMicrotasks();
+
+    expect(fetched).toEqual([
+      { kind: "joka", voice: "ritsu", style: "polite", part: "kami" },
+      { kind: "poem", voice: "ritsu", style: "competitive", poemId: 100, part: "shimo" },
+    ]);
+    seq.dispose();
+  });
 });

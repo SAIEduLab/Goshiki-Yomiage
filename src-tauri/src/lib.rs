@@ -187,7 +187,7 @@ mod tests {
     };
 
     #[test]
-    fn get_catalog_returns_100_poems_five_colors_joka_and_808_audio_meta() {
+    fn get_catalog_returns_100_poems_five_colors_joka_and_1212_audio_meta() {
         let catalog = get_catalog();
         assert_eq!(catalog.poems.len(), 100);
         for poem in &catalog.poems {
@@ -203,10 +203,10 @@ mod tests {
             catalog.audio_meta.total_clip_count,
             audio_assets::EXPECTED_TOTAL_CLIP_COUNT
         );
-        assert_eq!(catalog.audio_meta.total_clip_count, 808);
+        assert_eq!(catalog.audio_meta.total_clip_count, 1212);
         assert_eq!(catalog.audio_meta.default_voice, EmbeddedVoiceId::Metan);
         assert_eq!(catalog.audio_meta.mime_type, "audio/ogg");
-        assert_eq!(catalog.audio_meta.voices.len(), 2);
+        assert_eq!(catalog.audio_meta.voices.len(), 3);
         assert!(
             catalog
                 .audio_meta
@@ -237,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn get_audio_clip_serves_all_808_embedded_ogg_clips_via_ipc_response() {
+    fn get_audio_clip_serves_all_1212_embedded_ogg_clips_via_ipc_response() {
         use tauri::ipc::IpcResponse;
 
         let mut total_served: u32 = 0;
@@ -265,10 +265,14 @@ mod tests {
                 per_voice_styles.push(style_blobs);
             }
             for style_idx in 0..ReadingStyle::ALL.len() {
-                assert_ne!(
-                    per_voice_styles[0][style_idx], per_voice_styles[1][style_idx],
-                    "metan and zundamon joka style#{style_idx} {part:?} clips must be distinct"
-                );
+                for i in 0..per_voice_styles.len() {
+                    for j in (i + 1)..per_voice_styles.len() {
+                        assert_ne!(
+                            per_voice_styles[i][style_idx], per_voice_styles[j][style_idx],
+                            "voice#{i} and voice#{j} joka style#{style_idx} {part:?} clips must be distinct"
+                        );
+                    }
+                }
             }
         }
 
@@ -303,16 +307,20 @@ mod tests {
                     per_voice_styles.push(style_blobs);
                 }
                 for style_idx in 0..ReadingStyle::ALL.len() {
-                    assert_ne!(
-                        per_voice_styles[0][style_idx], per_voice_styles[1][style_idx],
-                        "metan and zundamon poem {poem_id} style#{style_idx} {part:?} clips must be distinct"
-                    );
+                    for i in 0..per_voice_styles.len() {
+                        for j in (i + 1)..per_voice_styles.len() {
+                            assert_ne!(
+                                per_voice_styles[i][style_idx], per_voice_styles[j][style_idx],
+                                "voice#{i} and voice#{j} poem {poem_id} style#{style_idx} {part:?} clips must be distinct"
+                            );
+                        }
+                    }
                 }
             }
         }
 
         assert_eq!(total_served, audio_assets::EXPECTED_TOTAL_CLIP_COUNT);
-        assert_eq!(total_served, 808);
+        assert_eq!(total_served, 1212);
     }
 
     #[test]
@@ -358,7 +366,7 @@ mod tests {
         settings.speech.reading_style = ReadingStyle::Competitive;
         settings.speech.competitive_flow = CompetitiveFlow::Kaeshi;
         settings.speech.kaeshi_pause_ms = 1200;
-        let switched = state.update_settings_inner(settings).unwrap();
+        let switched = state.update_settings_inner(settings.clone()).unwrap();
         assert_eq!(switched.settings.speech.voice, EmbeddedVoiceId::Zundamon);
         assert_eq!(
             switched.settings.speech.reading_style,
@@ -369,6 +377,14 @@ mod tests {
             CompetitiveFlow::Kaeshi
         );
         assert_eq!(switched.settings.speech.kaeshi_pause_ms, 1200);
+
+        settings.speech.voice = EmbeddedVoiceId::Ritsu;
+        let switched_ritsu = state.update_settings_inner(settings).unwrap();
+        assert_eq!(switched_ritsu.settings.speech.voice, EmbeddedVoiceId::Ritsu);
+        assert_eq!(
+            switched_ritsu.settings.speech.reading_style,
+            ReadingStyle::Competitive
+        );
 
         let (finished, seen_target, seen_karafuda, last_role) = run_session_to_finish(&state);
         assert_eq!(seen_target, 20);
@@ -386,7 +402,7 @@ mod tests {
         let reset = state.reset_session_inner().unwrap();
         assert_eq!(reset.phase, SessionPhase::Idle);
         assert_eq!(reset.history, Vec::new());
-        assert_eq!(reset.settings.speech.voice, EmbeddedVoiceId::Zundamon);
+        assert_eq!(reset.settings.speech.voice, EmbeddedVoiceId::Ritsu);
         assert_eq!(
             reset.settings.speech.reading_style,
             ReadingStyle::Competitive

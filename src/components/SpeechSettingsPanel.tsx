@@ -167,7 +167,9 @@ export function SpeechSettingsPanel({
               </div>
               <span className="toggle-label-hint">
                 {isCompetitive
-                  ? "競技かるた風の節回し・下の句余韻（波音リツ教師ハミング合成）"
+                  ? speech.voice === "ritsu"
+                    ? "競技かるた風の節回し・下の句余韻（波音リツ歌唱専用モデル合成）"
+                    : "競技かるた風の節回し・下の句余韻（波音リツ教師ハミング合成）"
                   : "明瞭で落ち着いた朗読調（学習・通常対戦向け）"}
               </span>
             </div>

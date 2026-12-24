@@ -646,8 +646,10 @@ function checkOfflineAndAssets() {
   const expectedAudioBanks = [
     "metan",
     "zundamon",
+    "ritsu",
     "metan_competitive",
     "zundamon_competitive",
+    "ritsu_competitive",
   ];
   let totalOggCount = 0;
   for (const bank of expectedAudioBanks) {
@@ -662,8 +664,8 @@ function checkOfflineAndAssets() {
     }
     totalOggCount += oggs.length;
   }
-  if (totalOggCount !== 808) {
-    fail("assets", `音声アセット総数が808ではありません: ${totalOggCount}`);
+  if (totalOggCount !== 1212) {
+    fail("assets", `音声アセット総数が1212ではありません: ${totalOggCount}`);
   }
 }
 
@@ -777,8 +779,8 @@ function checkPortableExe() {
     count += 1;
     pos += needle.length;
   }
-  if (count !== 808) {
-    fail("exe", `埋め込み OpusHead 数が期待値 808 と一致しません: ${count}`);
+  if (count !== 1212) {
+    fail("exe", `埋め込み OpusHead 数が期待値 1212 と一致しません: ${count}`);
   } else {
     console.log(`[exe] OK: ${stat.size} bytes, OpusHead=${count}`);
   }
@@ -802,7 +804,7 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `[integrity] PASS: 契約整合・LLM不正防止・オフライン・音声アセット(808)・プライバシー検査すべて合格${
+  `[integrity] PASS: 契約整合・LLM不正防止・オフライン・音声アセット(1212)・プライバシー検査すべて合格${
     VERIFY_EXE ? " (+ ポータブルexe検証)" : ""
   }`,
 );
